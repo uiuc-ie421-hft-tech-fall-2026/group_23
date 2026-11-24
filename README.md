@@ -1,0 +1,61 @@
+# pluto-channelizer
+
+Low-latency, high-throughput tuning of the **ADALM-Pluto+** SDR and its host,
+plus an on-FPGA **polyphase filter bank (PFB) channelizer** that pulls N chosen
+FM channels out of a wideband capture so the gigabit Ethernet link isn't
+saturated. The longer-term goal is **passive bistatic radar**: using broadcast
+FM transmitters (e.g. on the Willis/Sears Tower and John Hancock Center) as
+illuminators to detect aircraft.
+
+Advisor: Prof. David Lariviere. Team: Oviyan Gandhi, Advayth Pashupati, Jaymil Parikh.
+
+## Hardware: read this before asking an LLM anything
+
+- **SoC: Xilinx Zynq-7020 (XC7Z020), not the 7010** that stock Pluto docs and
+  most LLMs assume. The 7020 has about 3× the logic, 220 DSP48E1 slices (vs 80) and
+  140 BRAM36 (vs 60), plus a dual-core Cortex-A9.
+- RF: Analog Devices AD9361 (2T2R, 70 MHz–6 GHz, up to 56 MHz bandwidth,
+  61.44 MSPS max, 12-bit).
+- Host link: 1 Gb/s Ethernet (and USB 2.0).
+
+## Why this is hard (bandwidth budget)
+
+| Stream | Rate | Link load |
+|---|---|---|
+| 20 MHz FM band, 1 RX, 16-bit I/Q at 25 MSPS | 100 MB/s | **800 Mb/s**: ~at GbE practical limit |
+| 2 RX (ref + surveillance) at 25 MSPS | 200 MB/s | **1.6 Gb/s**: doesn't fit |
+| N=8 FM channels, 2 RX, at 250 kSPS each | 16 MB/s | 128 Mb/s: easy |
+
+Stock firmware tops out around ~10 MSPS sustained over Ethernet because of the
+ARM-side IIO/network stack. Run `uv run pluto-budget` to recompute this.
+
+## Workstreams
+
+1. **Throughput / latency tuning:** firmware, kernel, IIO buffers, DMA, NIC and
+   host (IRQ affinity, ring buffers, busy-polling, CPU isolation). Measure
+   first, then tune. See `docs/tuning.md`.
+2. **PFB channelizer:** prototype in Python (`host/pluto_channelizer/pfb.py`),
+   then port to the Zynq PL in `fpga/`. See `docs/channelizer.md`.
+3. **Bistatic radar:** MATLAB Radar Toolbox model first
+   (<https://www.mathworks.com/help/radar/bistatic-radar.html>), then real
+   captures. See `docs/bistatic-radar.md`.
+
+## Layout
+
+```
+host/pluto_channelizer/  Python: reference PFB, bandwidth math, capture tools
+tests/                   pytest for the Python reference
+fpga/                    HDL / Vivado / HLS for the Zynq-7020 PL
+board/                   Pluto+ firmware, device tree, ARM-side config
+matlab/bistatic/         MATLAB bistatic radar models
+docs/                    design notes and research
+```
+
+## Getting started
+
+```sh
+uv sync                  # creates .venv with numpy/scipy/pytest
+uv run pytest            # checks the reference channelizer
+uv run pluto-budget      # prints the link-budget table
+uv sync --extra sdr      # adds pyadi-iio (needs libiio installed)
+```

@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# IQ captures (large)
+captures/
+*.iq
+*.bin
+*.cf32
+*.cs16
+*.sigmf-data
+
+# Vivado / Vitis build output
+*.jou
+*.log
+*.str
+.Xil/
+fpga/**/*.cache/
+fpga/**/*.runs/
+fpga/**/*.sim/
+fpga/**/*.gen/
+fpga/**/*.hw/
+fpga/**/*.ip_user_files/
+*.bit
+*.xsa
+
+# MATLAB
+*.asv
+*.mat
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
