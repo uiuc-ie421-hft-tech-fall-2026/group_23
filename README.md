@@ -31,6 +31,10 @@ ARM-side IIO/network stack. Run `uv run pluto-budget` to recompute this.
 
 ## Workstreams
 
+The three run in parallel, decoupled by shared interfaces (capture format,
+channelizer parameters, stream wire format). Per-stream task stacks are in
+`TODO.md`.
+
 1. **Throughput / latency tuning:** firmware, kernel, IIO buffers, DMA, NIC and
    host (IRQ affinity, ring buffers, busy-polling, CPU isolation). Measure
    first, then tune. See `docs/tuning.md`.
