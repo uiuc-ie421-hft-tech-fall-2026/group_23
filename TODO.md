@@ -1,14 +1,17 @@
 # TODO
 
 Three workstreams that run in parallel. Each has its own stack, highest
-priority first. Tick a task when it's done and move it to Done. A task marked
-**needs X.n** waits on another stream; everything else can start today.
+priority first. Tick a task when it's done and move it to Done.
+
+Tags: **board** means the task needs a Pluto+ in hand; **needs X.n** means it
+waits on another stream. We don't have the board yet, so each stream lists its
+board-free work first. Untagged tasks can start today.
 
 The streams stay unblocked by agreeing on the **interfaces** below early and
-building against them with stand-ins (synthetic IQ, recorded captures, stock
-firmware) until the real piece arrives.
+building against them with stand-ins (synthetic IQ, simulated senders) until
+the real piece arrives.
 
-## Interfaces (agree on these first, as a team)
+## Interfaces (agree on these first, as a team; no board needed)
 
 - [ ] **I1. Capture format:** SigMF, `ci16_le`, with `core:sample_rate`,
       `core:frequency`, RX chain id and gain in metadata. All three streams
@@ -24,43 +27,46 @@ firmware) until the real piece arrives.
 Goal: move as many samples per second as possible from the Pluto+ to the host
 with no drops and low latency. Needs no PL changes.
 
-- [ ] A1. Get a Pluto+ on the network; record firmware version and confirm it reports a Zynq-7020
-- [ ] A2. `iperf3` to/from the Pluto+ to find the raw link ceiling
-- [ ] A3. Baseline max sustained MSPS with stock firmware, 1 RX and 2 RX (log in `docs/tuning.md`)
-- [ ] A4. Capture tool that writes SigMF (I1) with a drop/overflow counter; share captures with B and C
-- [ ] A5. Board-side tuning one knob at a time: IIO buffer size/count, MTU 9000, IRQ affinity, sample packing
-- [ ] A6. Host-side tuning: NIC rings, coalescing, CPU isolation, busy-poll
-- [ ] A7. Host receiver for the channelized UDP stream (I3); test it with a fake sender on the ARM first
-- [ ] A8. Custom zero-copy streamer on the ARM in place of `iiod` (if A5 hits a wall)
-- [ ] A9. End-to-end test with the real channelizer bitstream (**needs B7**)
+- [ ] A1. Synthetic IQ generator that writes SigMF (I1): tones and FM-modulated channels at chosen offsets; shared test input for B and C
+- [ ] A2. Host receiver for the I3 stream with drop/latency counters, tested against a fake UDP sender on the host
+- [ ] A3. Host-side tuning with the fake sender over a real NIC (NIC rings, coalescing, CPU isolation, busy-poll); log in `docs/tuning.md`
+- [ ] A4. Capture tool (pyadi-iio → SigMF) with an overflow counter, written now against the pyadi-iio API
+- [ ] A5. Research Pluto+ firmware for the 7020 and the `iiod` data path; list candidate board-side knobs
+- [ ] A6. **board** Get the Pluto+ on the network; record firmware version and confirm it reports a Zynq-7020
+- [ ] A7. **board** `iperf3` to/from the Pluto+ to find the raw link ceiling
+- [ ] A8. **board** Baseline max sustained MSPS with stock firmware, 1 RX and 2 RX
+- [ ] A9. **board** Board-side tuning one knob at a time: IIO buffers, MTU 9000, IRQ affinity, sample packing
+- [ ] A10. **board** Custom zero-copy streamer on the ARM in place of `iiod` (if A9 hits a wall)
+- [ ] A11. **board** End-to-end test with the real channelizer bitstream (**needs B8**)
 
 ## B. Channelizer: PFB on the Zynq-7020 PL (`host/pluto_channelizer/`, `fpga/`, `docs/channelizer.md`)
 
 Goal: extract N chosen FM channels in the PL so the link carries only those.
-Develops in simulation against `pfb.py`, so it needs no working link.
+Nearly all of it runs in simulation against `pfb.py`.
 
 - [ ] B1. Read up on PFBs (see `docs/channelizer.md` reading list)
 - [ ] B2. Decide on critically sampled vs 2× oversampled PFB; update `pfb.py` and tests
 - [ ] B3. Pick fs and M (power of 2) so the bins line up with the 200 kHz FM grid; publish as I2
 - [ ] B4. Fixed-point Python model of the PFB matching the planned HDL bit widths
-- [ ] B5. Vivado project from the ADI `projects/pluto` HDL reference, retargeted to the 7020; build stock design unchanged
+- [ ] B5. Vivado project from the ADI `projects/pluto` HDL reference, retargeted to the 7020; build the stock design unchanged
 - [ ] B6. HDL PFB + channel select, simulated bit-exact against the fixed-point model; DSP48/BRAM count vs 220/140
-- [ ] B7. Integrate into the ADI design, emit I3 packets; run on the board (**needs A1**)
-- [ ] B8. Webserver on the Zynq ARM for picking channels
+- [ ] B7. Packetizer emitting I3, simulated against A2's receiver parser
+- [ ] B8. **board** Integrate into the ADI design and run on the Pluto+
+- [ ] B9. **board** Webserver on the Zynq ARM for picking channels
 
 ## C. Bistatic radar (`matlab/bistatic/`, `docs/bistatic-radar.md`)
 
 Goal: detect aircraft using FM broadcast as the illuminator. Starts in MATLAB
-on synthetic data; first real data can come from a narrow stock-firmware
-capture of one station, which needs neither the tuning nor the channelizer.
+on synthetic data.
 
 - [ ] C1. Run the MATLAB Radar Toolbox bistatic example
 - [ ] C2. Model the Chicago geometry: stations on Willis/Hancock, receiver site, O'Hare/Midway approaches
 - [ ] C3. Cross-ambiguity function + direct-path cancellation on synthetic data, at the channel rate from I2
-- [ ] C4. Two-channel (ref + surveillance) capture of one station at ~1–2.5 MSPS with stock firmware (**needs A1**)
-- [ ] C5. Cross-ambiguity function on real captures
-- [ ] C6. ADS-B ground truth with an RTL-SDR at 1090 MHz
-- [ ] C7. Run on channelized multi-station output (**needs B7, A7**)
+- [ ] C4. Find public FM passive-radar datasets to test C3 on real signals before we have the board
+- [ ] C5. **board** Two-channel (ref + surveillance) capture of one station at ~1–2.5 MSPS with stock firmware
+- [ ] C6. **board** Cross-ambiguity function on real captures
+- [ ] C7. ADS-B ground truth with an RTL-SDR at 1090 MHz (needs an RTL-SDR, not the Pluto+)
+- [ ] C8. **board** Run on channelized multi-station output (**needs B8, A2**)
 
 ## Done
 

@@ -17,7 +17,7 @@ channels, and later do passive bistatic radar. See `README.md`.
 `TODO.md` has three parallel stacks: A (link tuning), B (channelizer),
 C (bistatic radar), plus shared interfaces I1–I3. Ask which stream if it isn't
 clear, then work on that stream's top unchecked task that isn't blocked
-(**needs X.n**). Tick finished tasks and add new ones in priority order. Don't
+(**needs X.n**, or **board** while we don't have a Pluto+ in hand). Tick finished tasks and add new ones in priority order. Don't
 change an interface (I1–I3) silently: the other streams build against it.
 
 ## Conventions
