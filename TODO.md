@@ -13,10 +13,11 @@ the real piece arrives.
 
 ## Interfaces (agree on these first, as a team; no board needed)
 
+I2 is published in [the channelizer specification](docs/channelizer.md#run-configuration-i2).
+
 - [ ] **I1. Capture format:** SigMF, `ci16_le`, with `core:sample_rate`,
       `core:frequency`, RX chain id and gain in metadata. All three streams
       read and write this.
-- [ ] **I2. Channelizer parameters:** fs, M, oversampling factor, output rate
       per channel. Owned by B; C designs its processing around the output rate.
 - [ ] **I3. Channelized stream wire format:** UDP packet layout (sequence
       number, sample timestamp, RX id, channel id, payload of `ci16` samples).
@@ -44,12 +45,7 @@ with no drops and low latency. Needs no PL changes.
 Goal: extract N chosen FM channels in the PL so the link carries only those.
 Nearly all of it runs in simulation against `pfb.py`.
 
-- [ ] B1. Read up on PFBs (see `docs/channelizer.md` reading list)
-- [ ] B2. Decide on critically sampled vs 2× oversampled PFB; update `pfb.py` and tests
-- [ ] B3. Pick fs and M (power of 2) so the bins line up with the 200 kHz FM grid; publish as I2
-- [ ] B4. Fixed-point Python model of the PFB matching the planned HDL bit widths
 - [ ] B5. Vivado project from the ADI `projects/pluto` HDL reference, retargeted to the 7020; build the stock design unchanged
-- [ ] B6. HDL PFB + channel select, simulated bit-exact against the fixed-point model; DSP48/BRAM count vs 220/140
 - [ ] B7. Packetizer emitting I3, simulated against A2's receiver parser
 - [ ] B8. **board** Integrate into the ADI design and run on the Pluto+
 - [ ] B9. **board** Webserver on the Zynq ARM for picking channels
@@ -71,3 +67,9 @@ on synthetic data.
 ## Done
 
 - [x] Repo scaffold, Python reference PFB, and bandwidth budget script
+- [x] **I2. Channelizer parameters:** fs, M, oversampling factor, output rate
+- [x] B1. Read up on PFBs (see `docs/channelizer.md` reading list)
+- [x] B2. Decide on critically sampled vs 2× oversampled PFB; update `pfb.py` and tests
+- [x] B3. Pick fs and M (power of 2) so the bins line up with the 200 kHz FM grid; publish as I2
+- [x] B4. Fixed-point Python model of the PFB matching the planned HDL bit widths
+- [x] B6. HDL PFB + channel select, simulated bit-exact against the fixed-point model; DSP48/BRAM count vs 220/140
