@@ -26,8 +26,10 @@ Advisor: Prof. David Lariviere. Team: Oviyan Gandhi, Advayth Pashupati, Jaymil P
 | 2 RX (ref + surveillance) at 25 MSPS | 200 MB/s | **1.6 Gb/s**: doesn't fit |
 | N=8 FM channels, 2 RX, at 250 kSPS each | 16 MB/s | 128 Mb/s: easy |
 
-Stock firmware tops out around ~10 MSPS sustained over Ethernet because of the
-ARM-side IIO/network stack. Run `uv run pluto-budget` to recompute this.
+The group has seen roughly 50–60 MB/s in the current recording workflow.
+At 4 bytes per IQ pair, 50 MB/s is 12.5 MSPS total, or 6.25 MSPS per input
+with two receivers. The limiting stage still needs measurement on our board.
+Run `uv run pluto-budget` to recompute the bandwidth budget.
 
 ## Workstreams
 
@@ -48,7 +50,8 @@ channelizer parameters, stream wire format). Per-stream task stacks are in
 
 ```
 host/pluto_channelizer/  Python: reference PFB, bandwidth math, capture tools
-tests/                   pytest for the Python reference
+host/cpp/                C++17 UDP sender, receiver and IQ codecs
+tests/                   pytest for DSP, recording, networking and device emulation
 fpga/                    HDL / Vivado / HLS for the Zynq-7020 PL
 board/                   Pluto+ firmware, device tree, ARM-side config
 matlab/bistatic/         MATLAB bistatic radar models
@@ -63,3 +66,28 @@ uv run pytest            # checks the reference channelizer
 uv run pluto-budget      # prints the link-budget table
 uv sync --extra sdr      # adds pyadi-iio (needs libiio installed)
 ```
+
+## Section A · Try the stream without a board
+
+From the repository root on macOS or Linux, use Python 3.11+, uv, CMake 3.18+
+and a C++17 compiler. Build again after changing C++ or switching interpreters.
+
+```sh
+uv sync --locked --extra plot --extra sdr
+cmake -S host/cpp -B build -DPython_EXECUTABLE="$PWD/.venv/bin/python" -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+source .venv/bin/activate
+python scripts/demo.py
+python -m pytest -q
+```
+
+The demo generates two FM stations for two receivers, sends them over local
+UDP, and checks the saved samples. One packet is intentionally missing.
+Expect 768 of 1,024 pairs on `rx1_ch005` and all 1,024 on the other three
+streams. Open the printed `stats.json` path or inspect the adjacent SigMF files.
+Each run gets a fresh directory under `captures/`.
+
+The demo needs no SDR driver. Tests for the C++ module skip before the build.
+Four additional tests require the [libiio emulator setup](docs/tuning.md#emulator).
+For the byte layout and example files see [interfaces](docs/interfaces.md).
+For benchmarks, results and hardware commands see [tuning](docs/tuning.md).

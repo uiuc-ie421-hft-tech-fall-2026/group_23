@@ -13,25 +13,18 @@ the real piece arrives.
 
 ## Interfaces (agree on these first, as a team; no board needed)
 
-- [ ] **I1. Capture format:** SigMF, `ci16_le`, with `core:sample_rate`,
-      `core:frequency`, RX chain id and gain in metadata. All three streams
-      read and write this.
+See [the shared formats and examples](docs/interfaces.md). Section A's optional
+raw and variable-width profile requires explicit opt-in.
+
 - [ ] **I2. Channelizer parameters:** fs, M, oversampling factor, output rate
-      per channel. Owned by B; C designs its processing around the output rate.
-- [ ] **I3. Channelized stream wire format:** UDP packet layout (sequence
-      number, sample timestamp, RX id, channel id, payload of `ci16` samples).
-      B produces it, A carries and receives it. Write it down in `docs/`.
+      per channel. B owns the design. A validates the example configuration.
 
 ## A. Link: throughput and latency (`board/`, host tools, `docs/tuning.md`)
 
 Goal: move as many samples per second as possible from the Pluto+ to the host
 with no drops and low latency. Needs no PL changes.
 
-- [ ] A1. Synthetic IQ generator that writes SigMF (I1): tones and FM-modulated channels at chosen offsets; shared test input for B and C
-- [ ] A2. Host receiver for the I3 stream with drop/latency counters, tested against a fake UDP sender on the host
-- [ ] A3. Host-side tuning with the fake sender over a real NIC (NIC rings, coalescing, CPU isolation, busy-poll); log in `docs/tuning.md`
-- [ ] A4. Capture tool (pyadi-iio → SigMF) with an overflow counter, written now against the pyadi-iio API
-- [ ] A5. Research Pluto+ firmware for the 7020 and the `iiod` data path; list candidate board-side knobs
+- [ ] A3. Repeat the [loopback benchmarks](docs/tuning.md) on two hosts over a real NIC, then test rings, coalescing, CPU isolation and busy polling
 - [ ] A6. **board** Get the Pluto+ on the network; record firmware version and confirm it reports a Zynq-7020
 - [ ] A7. **board** `iperf3` to/from the Pluto+ to find the raw link ceiling
 - [ ] A8. **board** Baseline max sustained MSPS with stock firmware, 1 RX and 2 RX
@@ -71,3 +64,9 @@ on synthetic data.
 ## Done
 
 - [x] Repo scaffold, Python reference PFB, and bandwidth budget script
+- [x] I1. SigMF recording format, metadata and reader documented in `docs/interfaces.md`
+- [x] I3. UDP packet format documented with a byte-level test vector. FPGA producer remains B7.
+- [x] A1. Synthetic tones and FM, dual RX delay, phase, noise and SigMF output
+- [x] A2. C++ host receiver and sender, gap and ordering counters, loopback latency and throughput tests
+- [x] A4. pyadi-iio capture tool, tested with a mock and libiio emulator. Verify overflow register on the board before enabling polling.
+- [x] A5. 7020 firmware compatibility checks, `iiod` path and candidate tuning experiments documented in `docs/tuning.md`

@@ -1,0 +1,13 @@
+{
+  "format_version": 1,
+  "run_id": 7,
+  "center_frequency_hz": 98100000,
+  "input_sample_rate_hz": 25600000,
+  "num_bins": 128,
+  "oversampling_factor": 2,
+  "output_sample_rate_hz": 400000,
+  "selected_channels": [
+    {"channel_id": 5, "center_frequency_hz": 99100000},
+    {"channel_id": 123, "center_frequency_hz": 97100000}
+  ]
+}
