@@ -49,4 +49,5 @@ in real time).
 
 | Date | Change | MSPS sustained | Notes |
 |---|---|---|---|
+| 2026-12 | Prof. Lariviere's observation, Pluto+ → host over GbE, method not yet known | ~12.5 (≈50 MB/s, 400 Mb/s) | Reported as the current practical ceiling; he attributes it to the board's network path. Confirm how it was measured (tool, buffer size, 1 or 2 RX) and re-measure from a lab host (see `docs/board.md`, remote access). |
 | 2026-12-19 | Baseline, host loopback only (no NIC, no board): Python `pluto-recv`, 32 MB SO_RCVBUF, 4 streams × 256 ci16/pkt, `pluto-send --max-rate --pool 64` | ~25 (≈100k pkts/s received) | Intel Core Ultra 7 258V laptop. Sender hit 145k pkts/s; receiver lost 40,468 of 125,000, exactly equal to kernel RcvbufErrors. Real-time 2 RX × 2 ch (6.25k pkts/s): 0 loss, lag spread 13 ms (mostly the Python sender's pacing). Need for 8 ch × 2 RX: 25k pkts/s. |

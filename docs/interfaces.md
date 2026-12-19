@@ -59,7 +59,7 @@ wideband.
 | `plutoch:run_id`, `plutoch:rx_id`, `plutoch:channel_id` | as above (`channel_id` is `null` for wideband) |
 | `plutoch:sample_bits` | see above |
 | `plutoch:run` | the full `run.json` (I2) for this run, copied in so a recording is self-contained |
-| `plutoch:device` | identity: `board`, `serial` (`iio_attr -C hw_serial`), `soc` and `pss_idcode` (read the real silicon; `/proc/device-tree/model` lies on our board, see `docs/board.md`), `firmware` (contents of `/opt/VERSIONS` + `uname -r`), `refclk_hz` |
+| `plutoch:device` | identity: `board`, `serial` (`iio_attr -C hw_serial`), `soc` and `pss_idcode` (read the real silicon; `/proc/device-tree/model` lies on our board, see `docs/board.md`), `firmware` (contents of `/opt/VERSIONS` + `uname -r`), `refclk_hz`, `refclk_source` (e.g. `"tcxo"`, `"ext-10MHz-rubidium"`) |
 | `plutoch:rf` | the settings that change what the samples mean, per `rx_id`: `lo_hz`, `sample_rate_hz`, `rf_bandwidth_hz`, `rf_port` (e.g. `"A_BALANCED"`), `gain_control_mode` (`manual`/`slow_attack`/`fast_attack`/`hybrid`), `hardware_gain_db`, `bias_tee` (`null` if the hardware has none), `fir_enabled`, `lo_range_hz` (`frequency_available`; it depends on a U-Boot setting) |
 | `plutoch:iio` | optional but strongly encouraged: every readable IIO attribute at run start, as `{"<device>/<channel>/<attr>": "<value string>"}`. Catches settings nobody thought to list. Unknown or extra keys are always allowed; readers ignore what they don't use. |
 
@@ -235,6 +235,7 @@ missing samples from the capture segments.
 4. Metadata records hardware identity (real silicon ID, serial, firmware) and
    every RF setting (port, AGC/manual gain, bandwidth, bias-T, LO range), plus
    an optional full IIO attribute dump.
-5. `run.json` gains `receivers` (which input is reference vs surveillance)
+5. `plutoch:device` records the clock source (`refclk_source`): the board can run from its 40 MHz TCXO or an external 10 MHz rubidium reference.
+6. `run.json` gains `receivers` (which input is reference vs surveillance)
    and the frequency/rate checks above; `channel_id 0xFFFF` means wideband so
    one receiver handles raw streams too.
