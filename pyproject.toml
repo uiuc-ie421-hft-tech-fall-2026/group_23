@@ -11,6 +11,9 @@ plot = ["matplotlib>=3.8"]
 
 [project.scripts]
 pluto-budget = "pluto_channelizer.budget:main"
+pluto-synth = "pluto_channelizer.synth:main"
+pluto-send = "pluto_channelizer.sender:main"
+pluto-recv = "pluto_channelizer.receiver:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]

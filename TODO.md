@@ -33,8 +33,7 @@ streams sign off.
 Goal: move as many samples per second as possible from the Pluto+ to the host
 with no drops and low latency. Needs no PL changes.
 
-- [ ] A1. Synthetic IQ generator that writes SigMF (I1): tones and FM-modulated channels at chosen offsets; shared test input for B and C
-- [ ] A2. Host receiver for the I3 stream with drop/latency counters, tested against a fake UDP sender on the host
+- [ ] A2b. Faster receiver path if A3 needs it (`recvmmsg` batching or a small C/Rust receiver); Python tops out ~100k pkts/s on loopback
 - [ ] A3. Host-side tuning with the fake sender over a real NIC (NIC rings, coalescing, CPU isolation, busy-poll); log in `docs/tuning.md`
 - [ ] A4. Capture tool (pyadi-iio → SigMF) with an overflow counter, written now against the pyadi-iio API
 - [ ] A5. Research Pluto+ firmware for the 7020 and the `iiod` data path; list candidate board-side knobs
@@ -77,4 +76,6 @@ on synthetic data.
 ## Done
 
 - [x] Repo scaffold, Python reference PFB, and bandwidth budget script
+- [x] A1. Synthetic FM generator writing SigMF (`pluto-synth`): wideband for B, per-channel for C, surveillance RX with a delayed/Doppler echo
+- [x] A2. I3 receiver with loss/lag counters (`pluto-recv`), tested against a fake sender (`pluto-send`); the team test passes on the host side
 - [x] A6. Pluto+ on the network; firmware recorded and XC7Z020 confirmed via `PSS_IDCODE` (`docs/board.md`)

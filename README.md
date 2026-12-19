@@ -61,5 +61,6 @@ docs/                    design notes and research
 uv sync                  # creates .venv with numpy/scipy/pytest
 uv run pytest            # checks the reference channelizer
 uv run pluto-budget      # prints the link-budget table
+uv run pluto-synth --help  # synthetic SigMF recordings; see docs/tuning.md for send/recv
 uv sync --extra sdr      # adds pyadi-iio (needs libiio installed)
 ```

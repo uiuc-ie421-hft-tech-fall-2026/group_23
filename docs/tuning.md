@@ -28,7 +28,25 @@ one thing at a time, and record every result.
 - CPU: `isolcpus`/`nohz_full`, pin the receiver thread, `performance`
   governor, busy-poll (`SO_BUSY_POLL`), possibly AF_XDP.
 
+## Stream A tools
+
+All speak the interfaces in `docs/interfaces.md`.
+
+```sh
+uv run pluto-synth --out captures/synth --seconds 1 --wideband --channels  # A1: SigMF test input
+uv run pluto-recv --run run1.json --out captures/rx                        # A2: receive I3, count loss/lag
+uv run pluto-send --write-run run1.json --seconds 10                       # fake board, real-time
+uv run pluto-send --max-rate --pool 64 --seconds 20                        # stress: replayed payloads
+uv run pluto-send --drop 1:5:100                                           # drop rx 1, ch 5, seq 100
+```
+
+The receiver reports per-stream lost packets and the exact missing sample
+ranges, kernel UDP drops (`RcvbufErrors`, system-wide) and arrival-lag
+spread against the sample clock (only meaningful when the sender is paced
+in real time).
+
 ## Results log
 
 | Date | Change | MSPS sustained | Notes |
 |---|---|---|---|
+| 2026-12-19 | Baseline, host loopback only (no NIC, no board): Python `pluto-recv`, 32 MB SO_RCVBUF, 4 streams × 256 ci16/pkt, `pluto-send --max-rate --pool 64` | ~25 (≈100k pkts/s received) | Intel Core Ultra 7 258V laptop. Sender hit 145k pkts/s; receiver lost 40,468 of 125,000, exactly equal to kernel RcvbufErrors. Real-time 2 RX × 2 ch (6.25k pkts/s): 0 loss, lag spread 13 ms (mostly the Python sender's pacing). Need for 8 ch × 2 RX: 25k pkts/s. |
