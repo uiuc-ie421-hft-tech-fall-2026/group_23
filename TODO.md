@@ -66,7 +66,8 @@ on synthetic data.
 
 - [ ] C1. Run the MATLAB Radar Toolbox bistatic example
 - [ ] C2. Model the Chicago geometry: stations on Willis/Hancock, receiver site, O'Hare/Midway approaches
-- [ ] C3. Cross-ambiguity function + direct-path cancellation on synthetic data, at the channel rate from I2
+- [ ] C3. MATLAB cross-ambiguity function + direct-path cancellation on synthetic data, at the channel rate from I2; match the Python reference (`bistatic.py`, `pluto-caf`)
+- [ ] C3b. Run `matlab/bistatic/read_sigmf_stream.m` on `pluto-synth` output (never run: no MATLAB on the machine it was written on)
 - [ ] C4. Find public FM passive-radar datasets to test C3 on real signals before we have the board
 - [ ] C5. **board** Two-channel (ref + surveillance) capture of one station at ~1–2.5 MSPS with stock firmware
 - [ ] C6. **board** Cross-ambiguity function on real captures
@@ -78,4 +79,5 @@ on synthetic data.
 - [x] Repo scaffold, Python reference PFB, and bandwidth budget script
 - [x] A1. Synthetic FM generator writing SigMF (`pluto-synth`): wideband for B, per-channel for C, surveillance RX with a delayed/Doppler echo
 - [x] A2. I3 receiver with loss/lag counters (`pluto-recv`), tested against a fake sender (`pluto-send`); the team test passes on the host side
+- [x] C3 (Python). ECA + CAF + CFAR reference with `pluto-caf` CLI, tested on synthetic echoes (`docs/bistatic-radar.md`)
 - [x] A6. Pluto+ on the network; firmware recorded and XC7Z020 confirmed via `PSS_IDCODE` (`docs/board.md`)
