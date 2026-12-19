@@ -33,12 +33,13 @@ streams sign off.
 Goal: move as many samples per second as possible from the Pluto+ to the host
 with no drops and low latency. Needs no PL changes.
 
+- [ ] A0. **board** Remote access: SSH to the board and to a lab host on the same LAN (all link measurements run from there); questions in `docs/board.md`
 - [ ] A2b. Faster receiver path if A3 needs it (`recvmmsg` batching or a small C/Rust receiver); Python tops out ~100k pkts/s on loopback
 - [ ] A3. Host-side tuning with the fake sender over a real NIC (NIC rings, coalescing, CPU isolation, busy-poll); log in `docs/tuning.md`
 - [ ] A4. Capture tool (pyadi-iio → SigMF) with an overflow counter, written now against the pyadi-iio API
 - [ ] A5. Research Pluto+ firmware for the 7020 and the `iiod` data path; list candidate board-side knobs
 - [ ] A6a. **board** Get the RX LO below 325 MHz (it reports AD9363 limits, so the FM band is unreachable); record the exact U-Boot setting in `docs/board.md`
-- [ ] A7. **board** `iperf3` to/from the Pluto+ to find the raw link ceiling
+- [ ] A7. **board** `iperf3` to/from the Pluto+ from the lab host to find the raw link ceiling; the reported practical figure is ~50 MB/s
 - [ ] A8. **board** Baseline max sustained MSPS with stock firmware, 1 RX and 2 RX
 - [ ] A9. **board** Board-side tuning one knob at a time: IIO buffers, MTU 9000, IRQ affinity, sample packing
 - [ ] A10. **board** Custom zero-copy streamer on the ARM in place of `iiod` (if A9 hits a wall)
@@ -66,9 +67,9 @@ on synthetic data.
 
 - [ ] C2. Model the Chicago geometry: stations on Willis/Hancock, receiver site, O'Hare/Midway approaches (needs the receiver site; use `radarScenario` + `bistaticFreeSpacePath`)
 - [ ] C4. Find public FM passive-radar datasets to test C3 on real signals before we have the board
-- [ ] C5. **board** Two-channel (ref + surveillance) capture of one station at ~1–2.5 MSPS with stock firmware
+- [ ] C5. **board** Two-channel (ref + surveillance) capture of one station at ~1–2.5 MSPS with stock firmware (needs a board with working RX1 + RX2, FM antennas left connected, and A6a)
 - [ ] C6. **board** Cross-ambiguity function on real captures
-- [ ] C7. ADS-B ground truth with an RTL-SDR at 1090 MHz (needs an RTL-SDR, not the Pluto+)
+- [ ] C7. ADS-B ground truth at 1090 MHz: ask for Prof. Lariviere's multichannel ADS-B recordings first, otherwise an RTL-SDR
 - [ ] C8. **board** Run on channelized multi-station output (**needs B8, A2**)
 
 ## Done
