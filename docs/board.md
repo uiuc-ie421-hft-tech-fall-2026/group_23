@@ -65,5 +65,73 @@ ssh root@<board> "zcat /proc/config.gz" > ./hamgeek_7020.config
   (and a reboot) gets it down to 70 MHz; an FPGA/firmware change reportedly
   gets ~40–45 MHz. The exact setting still needs recording here.
 
+- **IIO naming.** `voltageN` means different things on the two devices.
+  On `ad9361-phy` (gain, AGC, port), `in_voltage0`/`in_voltage1` are the
+  **RX1/RX2 SMA inputs**. On `cf-ad9361-lpc` (the sample stream), `voltage0..3`
+  are **RX1 I, RX1 Q, RX2 I, RX2 Q**.
+
 Settings like these change between boots, which is why I1 records them with
 every capture.
+
+## Status from Prof. Lariviere (Dec 2026)
+
+- **There are two boards.** One has a **defect on RX1**, which took a week
+  or two to troubleshoot. We don't yet know which board, or whether its RX2
+  still works. Passive radar needs RX1 + RX2 on the same board.
+- **There's an external 10 MHz reference:** rubidium → Si5386 → the 10 MHz
+  reference input, working for the first time. The clock source can
+  therefore be the 40 MHz TCXO or the external 10 MHz, and I1 metadata
+  records which (`refclk_source`). If both boards share it, that's 4
+  coherent channels (useful for AoA, task C3e).
+- **Measured GbE throughput is about 50 MB/s (400 Mb/s), not 1 Gb/s**, which
+  he attributes to an inefficient network path on the board. At 4 B/sample
+  that's ~12.5 MSPS total, ~9.4 MSPS with 12-bit packing. One RX of the full
+  FM band at 25.6 MSPS (102 MB/s, 77 MB/s packed) doesn't fit, so the
+  channelizer (B) is required for wideband work, and raw captures (C5) must
+  stay at a few MSPS.
+- **A "new advanced image"** is ready to test. Its changes and source are
+  unknown so far.
+- He records **multichannel ADS-B** now and needs higher sample rates for
+  it. That's a possible source of ground truth for C7.
+- **Manavi Chaudhry** (repo collaborator) works on related projects.
+
+## Remote access
+
+The whole team works remotely (Oviyan is in India, about 11.5 h ahead of
+Chicago), so the board is used over the network. That means:
+
+- **Throughput and host tuning (A3, A7–A9) must run on a host on the same
+  LAN as the board.** Measuring from home measures the home connection.
+- **Captures are written on that lab host** and processed there, or
+  decimated before copying.
+- **Physical changes need someone in the lab:** antennas, cables,
+  power-cycling, and recovery from a bad flash (DFU needs USB).
+
+## Open questions for Prof. Lariviere
+
+Most important first. 1–3 decide whether remote work is practical; 4–5
+decide whether FM capture is possible at all.
+
+1. **Access path.** SSH via VPN, Tailscale or a jump host? Do we get both
+   the board (shell and `iiod`) and a lab host on the same LAN?
+2. **Lab host.** Is there one next to the board, with a GbE NIC we can tune
+   (sudo for `ethtool`, IRQ affinity, `isolcpus`) and disk for captures?
+3. **What we can't do remotely.** Who reboots or power-cycles (is there a
+   smart plug or remote reset)? What's the recovery plan for a failed
+   flash? Can we change U-Boot settings ourselves?
+4. **LO below 325 MHz.** What's the exact U-Boot setting for 70 MHz, or does
+   the new image do it? Until then the FM band can't be reached.
+5. **Which board has the bad RX1,** and what are the symptoms? Can he leave
+   FM antennas on both RX inputs of a good board: a dipole for reference
+   and something directional for surveillance, back toward the towers?
+6. **Existing recordings** (two-channel FM, ADS-B) we can reach on a lab
+   machine, and their format.
+7. **The new image.** What does it change (network path, LO range, FPGA
+   design)? Is the source or HDL available (B5/B8 need a baseline design)?
+   Does it use the 10 MHz reference? Can both boards share it?
+8. **How the 50 MB/s was measured** (tool, buffer size, 1 or 2 RX), to log
+   it as the A baseline.
+9. **Access window.** How long do we have it, and which slots? Other
+   projects use the boards.
+10. **Overlap and deliverables.** What is Manavi working on, and what are
+    the deadline and the expected demo?
