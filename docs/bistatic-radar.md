@@ -47,9 +47,31 @@ gives periodic CAF sidelobes that real program material doesn't. Even so, a
 residual ridge about −25 dB around the target comes from the finite tone
 set, and CFAR at 13 dB reports it.
 
-MATLAB: `matlab/bistatic/read_sigmf_stream.m` reads an I1 recording and
-zero-fills gaps by `core:global_index` so ref and surv align by index.
-(Written without MATLAB at hand, so it hasn't been run yet.)
+## MATLAB (`matlab/bistatic/`)
+
+- `read_sigmf_stream.m`: reads an I1 recording and zero-fills gaps by
+  `core:global_index`, so ref and surv align by index. `info.valid` marks
+  the real samples.
+- `eca.m`, `caf_batches.m`: the same algorithms as `bistatic.py`.
+  `tests/test_matlab.py` runs them through MATLAB on a synthetic pair with
+  a 256-sample gap and checks that every CAF cell matches Python to 1e-6
+  relative. It is skipped when `matlab` isn't on PATH.
+- `c1_toolbox_example.m`: C1. Runs Radar Toolbox's
+  `BistaticTransmitterAndReceiverWithTargetExample` headless and prints its
+  paths. With a 10 km baseline and a target at 8 km moving at 150 m/s, the
+  direct path is 10.0 km (33.4 µs) and the target path is 18.36 km
+  (61.24 µs, −240 Hz, 202 dB loss). In a single pulse the echo is below the
+  noise, which is the case for CAF integration.
+
+Toolbox pieces worth reusing for C2: `radarScenario`/`platform` for
+geometry and trajectories, `bistaticFreeSpacePath` for each path's length,
+Doppler and loss, and `bistaticposest` to turn (bistatic range, AoA) into
+positions.
+
+MATLAB R2026b on Wayland: the bundled Qt has no Wayland plugin. Run it with
+`QT_QPA_PLATFORM=xcb`, or `openExample` and the desktop crash. Batch runs
+from Python must send output to a file rather than a pipe, because
+MathWorksServiceHost inherits the pipe and holds it open.
 
 ## Notes
 
