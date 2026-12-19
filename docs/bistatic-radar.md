@@ -153,6 +153,35 @@ What this means:
    truncated by the 32-tap window plus 12-bit quantization. It isn't limiting
    yet; revisit if the ADC gets more headroom.
 
+## C3d: end-to-end simulation and tracking (`pluto-sim`)
+
+This chains everything together:
+
+1. The `pluto-geometry` approach track gives the true excess delay τ(t) and
+   echo level (link budget minus 20 dB Yagi F/B).
+2. `synth.MovingEcho` builds the surveillance echo as s(t − τ(t))·e^(−j2πf_c τ(t)),
+   so Doppler comes out of the delay track.
+3. Direct path, 12 clutter reflectors and noise are added, and both channels
+   are quantized to 12 bits.
+4. Each 0.5 s CPI runs through whole-CPI ECA → CAF → CA-CFAR. Detections get
+   parabolic sub-cell interpolation in delay and Doppler.
+5. `tracker.py` tracks [R, dR/dt] with a constant-velocity Kalman filter.
+   Detections measure both (dR/dt = −λ·f_d). It uses nearest-neighbour
+   gating, 3-of-4 confirmation, and drops a track after 3 misses.
+
+```sh
+uv run pluto-sim --rx 41.970,-87.763,210 --station WBEZ --approach ORD-west-flow --t0 60 --seconds 6
+```
+
+Example (illustrative NW-side site, WBEZ, O'Hare west flow, 60 s into the
+final): the echo is −60 dB relative to the direct path at the ADC. That
+gives one confirmed track over 12 CPIs with 1.1 m RMS range error and
+0.46 m/s RMS rate error against geometry truth. Without sub-cell
+interpolation it was 125 m (the 750 m cells). This is an idealized upper
+bound: one echo, no multipath, and the same model generated and scored the
+data. `tests/test_tracking.py` pins the tracker (one target with misses
+among false alarms) and a short end-to-end run.
+
 ## C4 public datasets (Dec 2026)
 
 Nothing usable was found:

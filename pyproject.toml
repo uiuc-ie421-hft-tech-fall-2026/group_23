@@ -16,6 +16,7 @@ pluto-send = "pluto_channelizer.sender:main"
 pluto-recv = "pluto_channelizer.receiver:main"
 pluto-caf = "pluto_channelizer.caf_cli:main"
 pluto-geometry = "pluto_channelizer.geometry:main"
+pluto-sim = "pluto_channelizer.scenario:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]

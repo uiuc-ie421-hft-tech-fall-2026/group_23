@@ -62,12 +62,32 @@ class Echo:
 
 
 @dataclass
+class MovingEcho:
+    """Echo with a time-varying bistatic delay tau(t) (from pluto-geometry), interpolated.
+
+    The complex envelope of a delayed passband signal is s(t - tau) * exp(-j 2 pi fc tau),
+    so Doppler fd = -fc * dtau/dt comes out of the delay track itself.
+    """
+    t_s: np.ndarray               # sample times of the track (s, stream time)
+    delay_s: np.ndarray           # bistatic excess delay at those times
+    level_db: np.ndarray | float  # echo level relative to the station's direct signal
+
+    def delay(self, t):
+        return np.interp(t, self.t_s, self.delay_s)
+
+    def gain(self, t):
+        lv = np.interp(t, self.t_s, self.level_db) if np.ndim(self.level_db) else self.level_db
+        return 10 ** (np.asarray(lv) / 20)
+
+
+@dataclass
 class Receiver:
     rx_id: int
     direct_db: float = 0.0        # direct-path gain into this antenna
     echo: Echo | None = None
     noise_dbfs: float = -60.0
     clutter: tuple[Echo, ...] = ()  # extra reflectors (static clutter: doppler_hz=0)
+    moving: tuple[MovingEcho, ...] = ()
 
 
 @dataclass
@@ -96,6 +116,9 @@ class Scene:
             for e in ((self.rx.echo,) if self.rx.echo else ()) + tuple(self.rx.clutter):
                 x += (10 ** (e.level_db / 20) * s.baseband(t - e.delay_s, off)
                       * np.exp(2j * np.pi * e.doppler_hz * t))
+            for m in self.rx.moving:
+                tau = m.delay(t)
+                x += m.gain(t) * s.baseband(t - tau, off) * np.exp(-2j * np.pi * s.freq_hz * tau)
         sigma = 10 ** (self.rx.noise_dbfs / 20) / np.sqrt(2)
         x += sigma * (self._rng.standard_normal(n) + 1j * self._rng.standard_normal(n))
         self.n0 += n
