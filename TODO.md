@@ -13,14 +13,20 @@ the real piece arrives.
 
 ## Interfaces (agree on these first, as a team; no board needed)
 
-- [ ] **I1. Capture format:** SigMF, `ci16_le`, with `core:sample_rate`,
-      `core:frequency`, RX chain id and gain in metadata. All three streams
-      read and write this.
-- [ ] **I2. Channelizer parameters:** fs, M, oversampling factor, output rate
-      per channel. Owned by B; C designs its processing around the output rate.
-- [ ] **I3. Channelized stream wire format:** UDP packet layout (sequence
-      number, sample timestamp, RX id, channel id, payload of `ci16` samples).
-      B produces it, A carries and receives it. Write it down in `docs/`.
+Draft v1 of all three is in `docs/interfaces.md`. Tick each once all three
+streams sign off.
+
+- [ ] **I1. Capture format:** SigMF, one stream per file, `ci16_le`/`ci8` on
+      disk, hardware identity + all RF settings in a `plutoch:` namespace, gaps as
+      `core:global_index` capture segments. All three streams read and write this.
+- [ ] **I2. Channelizer parameters:** `run.json` (fs, M, oversampling, output
+      rate, receivers and roles, selected bins). Owned by B; C designs its
+      processing around the output rate.
+- [ ] **I3. Channelized stream wire format:** UDP, 24-byte header with
+      `sample_format` (ci16 / ci8 / packed ci12), rx/channel/run ids, per-stream
+      `seq` and 64-bit sample index. B produces it, A carries and receives it.
+- [ ] Team test from `docs/interfaces.md`: simulated 2-RX stream with one
+      dropped packet, detected by A and located by C in MATLAB (**needs A1, A2**)
 
 ## A. Link: throughput and latency (`board/`, host tools, `docs/tuning.md`)
 
@@ -32,7 +38,7 @@ with no drops and low latency. Needs no PL changes.
 - [ ] A3. Host-side tuning with the fake sender over a real NIC (NIC rings, coalescing, CPU isolation, busy-poll); log in `docs/tuning.md`
 - [ ] A4. Capture tool (pyadi-iio → SigMF) with an overflow counter, written now against the pyadi-iio API
 - [ ] A5. Research Pluto+ firmware for the 7020 and the `iiod` data path; list candidate board-side knobs
-- [ ] A6. **board** Get the Pluto+ on the network; record firmware version and confirm it reports a Zynq-7020
+- [ ] A6a. **board** Get the RX LO below 325 MHz (it reports AD9363 limits, so the FM band is unreachable); record the exact U-Boot setting in `docs/board.md`
 - [ ] A7. **board** `iperf3` to/from the Pluto+ to find the raw link ceiling
 - [ ] A8. **board** Baseline max sustained MSPS with stock firmware, 1 RX and 2 RX
 - [ ] A9. **board** Board-side tuning one knob at a time: IIO buffers, MTU 9000, IRQ affinity, sample packing
@@ -71,3 +77,4 @@ on synthetic data.
 ## Done
 
 - [x] Repo scaffold, Python reference PFB, and bandwidth budget script
+- [x] A6. Pluto+ on the network; firmware recorded and XC7Z020 confirmed via `PSS_IDCODE` (`docs/board.md`)
