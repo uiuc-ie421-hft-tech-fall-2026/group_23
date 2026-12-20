@@ -6,7 +6,8 @@ requires-python = ">=3.11"
 dependencies = ["numpy>=1.26", "scipy>=1.11"]
 
 [project.optional-dependencies]
-sdr = ["pyadi-iio>=0.0.17"]
+# pylibiio < 1 matches distro libiio 0.2x (Void ships 0.26) and the board's iiod; 1.x needs libiio 1.x
+sdr = ["pyadi-iio>=0.0.17", "pylibiio>=0.25,<1"]
 plot = ["matplotlib>=3.8"]
 
 [project.scripts]
