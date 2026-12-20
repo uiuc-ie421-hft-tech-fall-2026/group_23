@@ -49,6 +49,24 @@ def test_glide_path_ends_at_touchdown():
     assert tr.pos[0, 0] > thr[0]                   # west flow: starts east of the field
 
 
+def test_station_table_from_fcc():
+    s = g.STATIONS
+    assert s["WBEZ"].erp_w == 5700 and s["WBEZ"].site.h == 605.7 and s["WBEZ"].freq_hz == 91_500_000
+    assert s["WDRV"].site.name == "Aon Center"
+    tv = [x for x in s.values() if x.kind == "atsc"]
+    assert tv and all(470e6 < x.freq_hz < 608e6 for x in tv)     # post-repack UHF only
+    assert all(x.freq_hz > 325e6 for x in tv)                     # reachable even with the AD9363 LO limit
+    assert s["WCIU-TV"].freq_hz == 527_000_000 and s["WCIU-TV"].bandwidth_hz == g.ATSC_BW
+
+
+def test_noise_combines_external_and_receiver():
+    b = g.LinkBudget(erp_w=1000, rx_nf_db=4.0)
+    fm = g.budget(b, np.array([1e4]), np.array([1e4]), 1e4, 91.5e6)["noise_figure_db"]
+    uhf = g.budget(b, np.array([1e4]), np.array([1e4]), 1e4, 600e6)["noise_figure_db"]
+    assert 22 < fm < 23.5                                  # man-made noise dominates at FM
+    assert 3.5 < uhf < 5.0                                 # receiver NF dominates at UHF (Fa ~ 0 dB there)
+
+
 def test_budget_scaling():
     b = g.LinkBudget(erp_w=5000)
     r = g.budget(b, np.array([10e3, 20e3]), np.array([10e3, 10e3]), 15e3, 100e6)

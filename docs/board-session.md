@@ -48,12 +48,25 @@ ssh root@BOARD 'fw_printenv attr_name attr_val compatible mode'   # record the c
 Record the before and after values and the new `frequency_available` in
 `docs/board.md`.
 
-**If the LO can't go below 325 MHz today:** use digital TV instead.
-Chicago's ATSC UHF stations (470–608 MHz) also transmit from Willis and
-Hancock, are continuous, and are wideband (6 MHz). A 2.4 MS/s slice is
-enough for CAF and gives better range resolution than FM. Capture at an
-ATSC channel centre and run `pluto-caf` on the wideband files directly
-(skip `pluto-narrow`).
+**If the LO can't go below 325 MHz today:** use digital TV instead. Chicago's
+ATSC UHF stations also transmit from Willis and Hancock. Their signals are
+continuous and about 6 MHz wide. Run `pluto-geometry --list-stations` to
+see them.
+
+The best choice is **WCIU-TV, RF 23, 527 MHz, 1000 kW, Willis**. WGN-TV
+(RF 19, 503 MHz, 645 kW) is the backup. On paper this gives about 23 dB
+more echo SNR than FM and 125 m range resolution at 2.4 MS/s (see
+`docs/bistatic-radar.md`).
+
+```sh
+uv run pluto-capture --uri ip:BOARD --lo 527 --rate 2.4 --gain 20 20 --refclk <source> --seconds 30 --out captures/atsc
+uv run --extra plot pluto-caf captures/atsc/run*_rx0_wb.sigmf-meta captures/atsc/run*_rx1_wb.sigmf-meta \
+    --cpi 0.5 --max-doppler 400 --plot caf_atsc.png
+```
+
+There's no `pluto-narrow` step, because the 2.4 MS/s slice is used as-is.
+Look at the direct-path-only CAF first. The 8-VSB pilot and syncs make
+sidelobes, and we need to see them before reading any detection.
 
 ## 3. Link ceiling and throughput baseline (A7, A8: Oviyan's stream; run on LABHOST)
 

@@ -66,7 +66,8 @@ Goal: detect aircraft using FM broadcast as the illuminator. Starts in MATLAB
 on synthetic data.
 
 - [ ] C3e. Turn bistatic range (+ AoA from the 2-element surveillance array, or a second station) into positions with `bistaticposest`; compare to ADS-B once C7 has data
-- [ ] C2b. Pick the receiver site with `pluto-geometry` (far from the towers, view of the approach, roof access); look up ERPs in FCC LMS for the rest of the stations
+- [ ] C2b. Pick the receiver site with `pluto-geometry` (far from the towers, view of the approach, roof access). Station data is now from FCC records, including ATSC
+- [ ] C5b. ATSC illuminator path: notch the 8-VSB pilot and measure the self-ambiguity of a real WCIU-TV capture (sync sidelobes) before detection; usable now, since UHF is inside the current LO range
 - [ ] C5. **board** Two-channel (ref + surveillance) capture of one station at ~1–2.5 MSPS with stock firmware (needs a board with working RX1 + RX2, FM antennas left connected, and A6a)
 - [ ] C6. **board** Cross-ambiguity function on real captures
 - [ ] C7. ADS-B ground truth at 1090 MHz: ask for Prof. Lariviere's multichannel ADS-B recordings first, otherwise an RTL-SDR

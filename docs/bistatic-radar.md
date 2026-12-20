@@ -116,9 +116,55 @@ What this means:
 - **Excess range reaches about 100 km** for east-flow arrivals. At 400 kS/s
   that is about 135 delay bins; `pluto-caf` now defaults to 120 km.
 - Not modelled: terrain/buildings (line of sight), multipath clutter, antenna
-  patterns, and real bistatic RCS. Station ERPs for most stations still need
-  looking up in FCC LMS; runway positions are approximated from the airport
-  reference point.
+  patterns, and real bistatic RCS. Runway positions are approximated from
+  the airport reference point.
+
+### Illuminators: FCC data, and ATSC TV as an alternative
+
+`STATIONS` now comes from FCC licence records. They were retrieved
+2026-12-19 from the contours API, `geo.fcc.gov/api/contours/entity.json`,
+because the legacy `fmq`/`tvq` pages are down for maintenance. Each
+station has its ERP, antenna coordinates, radiation-centre height and file
+number. Run `pluto-geometry --list-stations` to see them all.
+
+- **FM:** 17 stations. Most are on Willis (41.87892, −87.63561) or Hancock
+  (41.89892, −87.62310) at 3.3–8.3 kW. WDRV is on the Aon Center. WPWX
+  (92.3, 50 kW) is in Hammond, IN, 30 km south-east, which gives a second,
+  very different baseline.
+- **ATSC (UHF):** 8 stations using post-repack channels (RF 18–35,
+  497–599 MHz). WCIU-TV (RF 23, 527 MHz) runs 1000 kW, and WGN-TV and
+  WGBO-DT run about 640 kW. Records still on pre-repack channels (RF 38–51)
+  are left out.
+
+The noise model now adds the receiver's noise figure to the urban noise
+(F = Fa + Frx − 1, with Frx = 4 dB). At FM, urban noise dominates (22.5 dB).
+At UHF, the ITU city curve extrapolates to about 0 dB, so the receiver
+dominates (about 4.6 dB).
+
+The results below are for O'Hare west-flow arrivals, with a 0.5 s CPI and
+10 m² RCS. The RCS is held the same at UHF for comparison.
+
+| Site | WBEZ (FM) SNR | WCIU-TV (ATSC) SNR | Direct/echo (both) | Range resolution |
+|---|---|---|---|---|
+| Rosemont | 35–71 dB | 58–96 dB | 48–85 dB | FM 2 km, ATSC 56 m (125 m at 2.4 MS/s) |
+| Jefferson Park | 35–60 dB | 60–85 dB | 62–87 dB | |
+| UIC | 29–44 dB | 54–67 dB | 90–113 dB | |
+
+- **TV gives about 23 dB more echo SNR** at every site, from roughly 22 dB
+  of ERP and about 18 dB lower noise, minus 15 dB of extra path loss at
+  5.8× the frequency.
+- **TV gives about 35× finer range resolution.** Bandwidth doesn't change
+  post-CPI SNR (that is Pr·T/kTF); it only sets resolution.
+- **The direct-to-echo ratio is the same**, since it depends only on
+  geometry. Site choice still matters just as much.
+- **TV is also reachable today.** All of these channels are above the
+  board's current 325 MHz LO floor.
+- Caveats:
+  - 8-VSB has a pilot tone and periodic segment and field syncs. These put
+    sidelobes on the ambiguity function. Notch the pilot and check the
+    self-ambiguity of a real capture before trusting detections.
+  - Doppler is 5.8× larger, about ±290 Hz instead of ±50 Hz, so set
+    `pluto-caf --max-doppler` to match.
 
 ## C3c: ECA at realistic direct-path levels (`python -m pluto_channelizer.eca_stress`)
 
