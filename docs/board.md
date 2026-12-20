@@ -109,6 +109,8 @@ Chicago), so the board is used over the network. That means:
 
 ## Open questions for Prof. Lariviere
 
+The step-by-step plan for the first session is in `docs/board-session.md`.
+
 Most important first. 1–3 decide whether remote work is practical; 4–5
 decide whether FM capture is possible at all.
 
