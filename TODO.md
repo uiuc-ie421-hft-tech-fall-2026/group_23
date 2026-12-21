@@ -13,20 +13,20 @@ the real piece arrives.
 
 ## Interfaces (agree on these first, as a team; no board needed)
 
-Draft v1 of all three is in `docs/interfaces.md`. Tick each once all three
-streams sign off.
+Agreed team format (2026-12-20/21) is in `docs/interfaces.md`. It follows
+Oviyan's spec on `oviyan/iq-streaming-and-capture`, and both sets of tools
+were verified against each other over UDP.
 
-- [ ] **I1. Capture format:** SigMF, one stream per file, `ci16_le`/`ci8` on
-      disk, hardware identity + all RF settings in a `plutoch:` namespace, gaps as
-      `core:global_index` capture segments. All three streams read and write this.
-- [ ] **I2. Channelizer parameters:** `run.json` (fs, M, oversampling, output
-      rate, receivers and roles, selected bins). Owned by B; C designs its
-      processing around the output rate.
-- [ ] **I3. Channelized stream wire format:** UDP, 24-byte header with
-      `sample_format` (ci16 / ci8 / packed ci12), rx/channel/run ids, per-stream
-      `seq` and 64-bit sample index. B produces it, A carries and receives it.
-- [ ] Team test from `docs/interfaces.md`: simulated 2-RX stream with one
-      dropped packet, detected by A and located by C in MATLAB (**needs A1, A2**)
+- [x] **I1. Recordings:** a run directory with `run.json` and `rx{N}_ch{NNN}`
+      SigMF pairs, `ci16_le` on disk, `pluto:` namespace, gaps as
+      `core:global_index` capture segments.
+- [x] **I2. run.json:** JSON v1 FM profile (fs, M, oversampling, output rate,
+      optional `receivers` roles, selected bins); v2 adds `mode` (fm/raw) and
+      `wire_encoding`.
+- [x] **I3. UDP:** 24-byte header, version 2, `sample_format` (ci16 / ci8 /
+      packed ci12), port 50000.
+- [x] Team test: simulated 2-RX stream with one dropped packet. It passes
+      with our tools and Oviyan's at either end.
 
 ## A. Link: throughput and latency (`board/`, host tools, `docs/tuning.md`)
 
