@@ -25,9 +25,9 @@ uv sync --extra sdr --extra plot
 uv run python -c "import adi, iio; print(iio.version)"   # should print libiio (0, 23, ...)
 ```
 
-hft02's libiio is 0.23, but we lock pylibiio 0.25. If the import fails or
-prints a version error, run `uv pip install pylibiio==0.23.1` and record
-it. If the host has no `iio_info`/`iio_readdev`, use the Python
+hft02's libiio is 0.23, and we lock pylibiio 0.25. That pair works:
+`pluto-capture --probe-only` ran from hft02 on 2026-12-21. To get the
+repo onto hft02, use a read-only deploy key, since the repo is private. If the host has no `iio_info`/`iio_readdev`, use the Python
 equivalents in steps 1 and 3, or ask for `libiio-utils`.
 
 Ask first (see "Open questions" in `docs/board.md`): how we reach the board

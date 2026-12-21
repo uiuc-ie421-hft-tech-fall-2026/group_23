@@ -138,6 +138,11 @@ From Prof. Lariviere on Discord, 2026-12-20:
 - He was burning a microSD with a new board image.
 - Jaymil confirmed `ssh root@10.30.200.47` from hft02 reaches the Pluto+.
 
+Probe from hft02 (2026-12-21): the board still runs v0.37-dirty (not the
+new image yet). The LO range is still `[325000000 1 3800000000]` on both
+LOs, so FM is unreachable. RX sampling range is 520,833 S/s to 30.72 MS/s.
+pyadi-iio with pylibiio 0.25 works against hft02's libiio 0.23.
+
 That means:
 
 - **Throughput and host tuning (A3, A7–A9) must run on a host on the same
