@@ -3,33 +3,38 @@
 Three workstreams that run in parallel. Each has its own stack, highest
 priority first. Tick a task when it's done and move it to Done.
 
-**board** marks work that needs the Pluto+. **needs X.n** marks a dependency
-on another stream. We have SSH access to a shared board. Coordinate a test
-window before starting captures, load tests or configuration changes.
+Tags: **board** means the task needs a Pluto+ in hand; **needs X.n** means it
+waits on another stream. We don't have the board yet, so each stream lists its
+board-free work first. Untagged tasks can start today.
 
-Use synthetic IQ and simulated senders to test the shared interfaces
-independently of the board and the other workstreams.
+The streams stay unblocked by agreeing on the **interfaces** below early and
+building against them with stand-ins (synthetic IQ, simulated senders) until
+the real piece arrives.
 
-## Shared interfaces
+## Interfaces (agree on these first, as a team; no board needed)
 
-See [the shared formats and examples](docs/interfaces.md). Section A's optional
-raw and variable-width profile requires explicit opt-in.
-
+- [ ] **I1. Capture format:** SigMF, `ci16_le`, with `core:sample_rate`,
+      `core:frequency`, RX chain id and gain in metadata. All three streams
+      read and write this.
 - [ ] **I2. Channelizer parameters:** fs, M, oversampling factor, output rate
-      per channel. B owns the design. A validates the example configuration.
+      per channel. Owned by B; C designs its processing around the output rate.
+- [ ] **I3. Channelized stream wire format:** UDP packet layout (sequence
+      number, sample timestamp, RX id, channel id, payload of `ci16` samples).
+      B produces it, A carries and receives it. Write it down in `docs/`.
 
 ## A. Link: throughput and latency (`board/`, host tools, `docs/tuning.md`)
 
-Move as many samples per second as possible from the Pluto+ to the host
-with no drops and low latency. Start with the existing FPGA image.
+Goal: move as many samples per second as possible from the Pluto+ to the host
+with no drops and low latency. Needs no PL changes.
 
-- [ ] A3. Measure and tune host throughput and latency over a physical NIC
-  - [x] Run 138 macOS loopback trials comparing packet handling, formats and socket buffers. [Results](docs/tuning.md#results--2026-12-20) use the original 20-byte header.
-  - [x] Check the [lab host and installed tools](docs/tuning.md#lab-inventory) over SSH.
-  - [ ] Build the 24-byte implementation in a user-local Python 3.11+ environment and run the Linux tests.
-  - [ ] Compare Linux loopback with a wired two-host baseline, then test rings, coalescing, CPU pinning and busy polling individually.
-- [ ] A7. **board** Measure the raw link ceiling in both directions. The host has `iperf3`. Confirm a compatible test endpoint on the board.
-- [ ] A8. **board** Verify the host's Python bindings against libiio 0.23. Measure sustained MSPS for 1 RX and 2 RX on the current image, with and without disk writes.
+- [x] A1. Synthetic IQ generator that writes SigMF (I1): tones and FM-modulated channels at chosen offsets; shared test input for B and C
+- [x] A2. Host receiver for the I3 stream with drop/latency counters, tested against a fake UDP sender on the host
+- [ ] A3. Host-side tuning with the fake sender over a real NIC (NIC rings, coalescing, CPU isolation, busy-poll); log in `docs/tuning.md`
+- [x] A4. Capture tool (pyadi-iio → SigMF) with an overflow counter, written now against the pyadi-iio API
+- [x] A5. Research Pluto+ firmware for the 7020 and the `iiod` data path; list candidate board-side knobs
+- [x] A6. **board** Get the Pluto+ on the network; record firmware version and confirm it reports a Zynq-7020
+- [ ] A7. **board** `iperf3` to/from the Pluto+ to find the raw link ceiling
+- [ ] A8. **board** Baseline max sustained MSPS with stock firmware, 1 RX and 2 RX
 - [ ] A9. **board** Board-side tuning one knob at a time: IIO buffers, MTU 9000, IRQ affinity, sample packing
 - [ ] A10. **board** Custom zero-copy streamer on the ARM in place of `iiod` (if A9 hits a wall)
 - [ ] A11. **board** End-to-end test with the real channelizer bitstream (**needs B8**)
@@ -66,10 +71,3 @@ on synthetic data.
 ## Done
 
 - [x] Repo scaffold, Python reference PFB, and bandwidth budget script
-- [x] I1. SigMF recording format, metadata and reader documented in `docs/interfaces.md`
-- [x] I3. Document the [24-byte UDP header](docs/interfaces.md#i3--udp-payload) and test vector. Verified both directions against `advay/link-tools` using `--wire-version 1` for all three encodings. FPGA producer remains B7.
-- [x] A1. Synthetic tones and FM, dual RX delay, phase, noise and SigMF output
-- [x] A2. C++ sender and receiver with format and length checks, packet reordering, separate upstream and network loss counters, and loopback latency and throughput tests
-- [x] A4. pyadi-iio capture tool, tested with a mock and libiio emulator. Verify overflow register on the board before enabling polling.
-- [x] A5. 7020 firmware compatibility checks, `iiod` path and candidate tuning experiments documented in `docs/tuning.md`
-- [x] A6. Confirmed SSH access to the [Pluto+](docs/tuning.md#lab-inventory), Zynq-7020 (`soc_id=0x7`), firmware `v0.37-dirty` and a negotiated 1 Gb/s Ethernet link.
