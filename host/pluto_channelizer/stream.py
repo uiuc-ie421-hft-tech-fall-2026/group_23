@@ -2,9 +2,11 @@
 
 import argparse
 import json
+import os
 import socket
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from .config import WIDTH, Run, recording
@@ -18,6 +20,31 @@ except ImportError as exc:
 NO_FAULT = ("none", 0, 0, 0)
 DEFAULT_PORT = 50000
 WIRE_VERSION = _stream.WIRE_VERSION
+
+
+def check_cpu(cpu):
+    if cpu is None:
+        return
+    if not hasattr(os, "sched_setaffinity") or not hasattr(os, "sched_getaffinity"):
+        raise ValueError("CPU pinning requires Linux, omit the CPU options on this host")
+    allowed = os.sched_getaffinity(0)
+    if cpu not in allowed:
+        raise ValueError(f"CPU {cpu} unavailable, allowed CPUs are {sorted(allowed)}")
+
+
+@contextmanager
+def affinity(cpu):
+    """Pin only the calling thread and restore its mask, even on failure."""
+    if cpu is None:
+        yield
+        return
+    check_cpu(cpu)
+    original = os.sched_getaffinity(0)
+    os.sched_setaffinity(0, {cpu})
+    try:
+        yield
+    finally:
+        os.sched_setaffinity(0, original)
 
 
 def data_paths(run, receivers, directory=None):
@@ -134,6 +161,8 @@ def send_main():
     common(p)
     p.add_argument("config", type=Path, help="run.json, next to the recordings for replay")
     p.add_argument("--destination", default="127.0.0.1")
+    p.add_argument("--tx-cpu", type=int, help="Linux CPU number for the sender")
+    p.add_argument("--warmup-ms", type=int, default=0, help="pause once before sending")
     p.add_argument("--traffic-samples", type=int, help="generate this many test pairs per stream")
     p.add_argument("--mbps", type=float, help="aggregate IQ payload target, 0 for unlimited")
     p.add_argument("--packet-samples", type=int, default=256)
@@ -144,6 +173,8 @@ def send_main():
         faults.add_argument("--" + name, dest=name, nargs=3, type=int,
                             metavar=("RX", "CHANNEL", "SEQ"))
     a = p.parse_args()
+    if a.warmup_ms < 0:
+        p.error("--warmup-ms must be nonnegative")
     run = Run.load(a.config)
     if a.traffic_samples is not None:
         paths, samples = data_paths(run, a.receivers), a.traffic_samples
@@ -154,8 +185,11 @@ def send_main():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.connect((a.destination, a.port))
         try:
-            report = transmit(sock, run, paths, samples, a.packet_samples, a.mbps, fault,
-                              wire_version=a.wire_version, mtu=a.mtu)
+            with affinity(a.tx_cpu):
+                if a.warmup_ms:
+                    time.sleep(a.warmup_ms / 1000)
+                report = transmit(sock, run, paths, samples, a.packet_samples, a.mbps, fault,
+                                  wire_version=a.wire_version, mtu=a.mtu)
         except ValueError as exc:
             p.error(str(exc))
     report.pop("trace")
@@ -167,6 +201,7 @@ def receive_main():
     common(p)
     p.add_argument("config", type=Path)
     p.add_argument("--bind", default="127.0.0.1")
+    p.add_argument("--rx-cpu", type=int, help="Linux CPU number for the receiver")
     p.add_argument("--output", type=Path, help="new recording directory, omit to discard")
     p.add_argument("--expected-samples", type=int, default=0, help="per stream, counts tail loss")
     p.add_argument("--buffer-bytes", type=int)
@@ -175,7 +210,11 @@ def receive_main():
     p.add_argument("--idle-ms", type=int, default=500)
     a = p.parse_args()
     run = Run.load(a.config)
-    with listen(a.bind, a.port, a.buffer_bytes) as sock:
+    try:
+        check_cpu(a.rx_cpu)
+    except ValueError as exc:
+        p.error(str(exc))
+    with affinity(a.rx_cpu), listen(a.bind, a.port, a.buffer_bytes) as sock:
         def record(directory):
             print(f"Listening on UDP port {sock.getsockname()[1]}", file=sys.stderr, flush=True)
             result = receive(sock, run, a.receivers, directory, a.expected_samples,

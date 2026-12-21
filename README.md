@@ -87,6 +87,20 @@ Expect 768 of 1,024 pairs on `rx1_ch005` and all 1,024 on the other three
 streams. Open the printed `stats.json` path or inspect the adjacent SigMF files.
 Each run gets a fresh directory under `captures/`.
 
+To record and verify synthetic data on localhost, compare two start delays
+with a fresh process per trial. This uses up to 100 MB of temporary IQ data
+at a time and requires no radio. Use a new output directory on each launch.
+
+```sh
+nice -n 10 pluto-bench captures/record-check --record --msps 12.5 \
+  --encodings ci12_packed_le --receivers 2 --blocks 480 --strategies poll \
+  --warmup-ms 0 50 --seconds 1 --repeat 2 --fresh-process
+```
+
+Open `captures/record-check/report.md` for the comparison and graphs
+(with the plot extra). See [recording benchmarks](docs/tuning.md#recording-benchmarks)
+for CPU placement, file retention and the timing definitions.
+
 The [I3 sender and receiver](docs/interfaces.md#i3--udp-payload) use a
 24-byte header on UDP port 50000. Rebuild the C++ module after updating.
 Both tools default to wire version 2. To exchange packets with

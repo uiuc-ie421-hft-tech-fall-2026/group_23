@@ -5,39 +5,96 @@ import csv
 import itertools
 import json
 import math
+import multiprocessing
+import os
 import platform
+import select
 import socket
+import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from contextlib import nullcontext
+from importlib.util import find_spec
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from .config import WIDTH, raw_run
-from .stream import WIRE_VERSION, _stream, data_paths, listen, receive, transmit
+from .bench_recording import STARTUP_MS, verify_recording
+from .bench_report import write_report
+from .config import WIDTH, raw_run, recording
+from .stream import WIRE_VERSION, _stream, affinity, check_cpu, data_paths, listen, receive, transmit
 
 
-def loopback(run, receivers, samples, block, mbps, buffer_bytes=None, stride=32, strategy="drain"):
-    """Correlate sparse monotonic timestamps from two threads in the same process."""
+def _receiver(cpu, *args, **kwargs):
+    with affinity(cpu):
+        return receive(*args, **kwargs)
+
+
+def _wait_for_probe(sink, future):
+    # The marker was queued before starting the only reader. Once it disappears,
+    # the C++ receiver has opened any output files and entered recv().
+    deadline = time.monotonic() + 2
+    while select.select([sink], [], [], 0)[0]:
+        if future.done():
+            future.result()
+            raise RuntimeError("receiver exited before consuming the probe")
+        if time.monotonic() > deadline:
+            raise TimeoutError("receiver did not consume the loopback probe")
+        time.sleep(.0001)
+
+
+def loopback(run, receivers, samples, block, mbps, buffer_bytes=None, stride=32, strategy="drain",
+             *, warmup_ms=None, tx_cpu=None, rx_cpu=None, directory=None):
+    """One synthetic trial. A directory enables recording and must already exist."""
     if run.encoding == "ci12_packed_le":
         # Synthetic load only. Real replays must never silently trim or pad data.
         samples += -samples % 4
+    if warmup_ms is not None and warmup_ms < 0:
+        raise ValueError("warmup must be nonnegative")
+    if directory is not None and warmup_ms is None:
+        warmup_ms = 50
+    probe = warmup_ms is not None
     with listen("127.0.0.1", 0, buffer_bytes) as sink, socket.socket(
             socket.AF_INET, socket.SOCK_DGRAM) as source, ThreadPoolExecutor(1) as worker:
         source.connect(sink.getsockname())
         gap_ms = 1e-3 * block * WIDTH[run.encoding] * 8 / mbps
         idle = max(150, math.ceil(5 * gap_ms))
-        future = worker.submit(receive, sink, run, receivers, expected=samples,
-                               initial_ms=2000, idle_ms=idle, stride=stride, strategy=strategy)
-        tx = transmit(source, run, data_paths(run, receivers), samples, block, mbps, stride=stride)
+        if probe:
+            # One valid packet with a different ID. Never part of IQ, timing or loss.
+            marker = raw_run(run.id ^ 1, 1_090_000_000, run.rate, run.encoding)
+            transmit(source, marker, data_paths(marker, 1), 4, block=4, mbps=0)
+            if not select.select([sink], [], [], 1)[0]:
+                raise TimeoutError("loopback probe did not arrive")
+        # Start the worker before pinning the sender so it inherits the original mask.
+        future = worker.submit(_receiver, rx_cpu, sink, run, receivers, directory, expected=samples,
+                               initial_ms=2000 + (warmup_ms or 0), idle_ms=idle,
+                               stride=stride, strategy=strategy)
+        with affinity(tx_cpu):
+            if probe:
+                _wait_for_probe(sink, future)
+                if warmup_ms:
+                    time.sleep(warmup_ms / 1000)
+            tx = transmit(source, run, data_paths(run, receivers), samples, block, mbps, stride=stride)
         rx = future.result()
+    if probe and not rx["foreign"]:
+        raise RuntimeError("receiver did not identify the loopback probe")
+    verification = dict(verified_iq=None, recorded_bytes=None,
+                        startup_lost_samples=None, later_lost_samples=None)
+    if directory is not None:
+        verification = verify_recording(directory, run, receivers, samples, block, rx["streams"])
     sent = {(r, k, offset): ns for r, k, offset, ns in tx["trace"]}
     latency = [(ns - sent[r, k, offset]) / 1000 for r, k, offset, ns in rx["trace"]]
+    first_us = None
+    if latency and tx["trace"][0][:3] == rx["trace"][0][:3]:
+        first_us = latency[0]
     duration = max(tx["seconds"], rx["seconds"])
     stats = list(rx["streams"].values())
     return dict(
         run_id=run.id, wire_version=WIRE_VERSION, encoding=run.encoding, receivers=receivers,
-        packet_samples=block, samples_per_rx=samples, strategy=strategy,
+        mode="record" if directory is not None else "discard", warmup_ms=warmup_ms,
+        tx_cpu=tx_cpu, rx_cpu=rx_cpu, startup_ms=STARTUP_MS if directory is not None else None,
+        **verification, packet_samples=block, samples_per_rx=samples, strategy=strategy,
         buffer_bytes=rx["buffer_bytes"], target_mbps=mbps, seconds=duration,
         target_msps_per_rx=run.rate / 1e6,
         sent_mbps=8e-6 * tx["payload_bytes"] / duration,
@@ -48,9 +105,9 @@ def loopback(run, receivers, samples, block, mbps, buffer_bytes=None, stride=32,
         lost_samples=samples * len(stats) - rx["samples"],
         duplicates=sum(s["duplicates"] for s in stats),
         reordered=sum(s["reordered"] for s in stats),
-        invalid=rx["malformed"] + rx["foreign"] + sum(s["invalid"] for s in stats),
+        invalid=rx["malformed"] + rx["foreign"] - int(probe) + sum(s["invalid"] for s in stats),
         tx_cpu_pct=100 * tx["cpu_s"] / duration, rx_cpu_pct=100 * rx["cpu_s"] / duration,
-        latency_count=len(latency),
+        latency_count=len(latency), first_us=first_us,
         p50_us=float(np.median(latency)) if latency else None,
         p99_us=float(np.percentile(latency, 99)) if latency else None,
     )
@@ -73,43 +130,29 @@ def codec_bench(encoding, repeats=32):
     return result
 
 
-def plot(rows, path, fixed_samples=False):
-    import matplotlib
-    matplotlib.use("Agg")
-    from matplotlib import pyplot as plt
+def _trial(output, record, keep, run, *args, **kwargs):
+    """Limit temporary storage to one trial. Only publish verified files."""
+    if not record:
+        return loopback(run, *args, **kwargs)
+    root = output / "recordings"
+    storage = nullcontext(root) if keep else TemporaryDirectory(dir=output, prefix=".trial-")
+    with storage as parent:
+        with recording(Path(parent) / f"run-{run.id:04d}", run) as directory:
+            row = loopback(run, *args, **kwargs, directory=directory)
+            (directory / "stats.json").write_text(json.dumps(row, indent=2) + "\n")
+    return row
 
-    fig, axes = plt.subplots(2, 2, figsize=(11, 8), layout="constrained")
-    metrics = [("received_mbps", "Received payload (Mb/s)"), ("lost_samples", "Missing IQ pairs (millions)"),
-               ("p99_us", "99th percentile latency (ms)"), ("rx_cpu_pct", "Receiver CPU (% of core)")]
-    target, xlabel = "target_mbps", "Target payload (Mb/s)"
-    if fixed_samples:
-        target, xlabel = "target_msps_per_rx", "Target per receiver (MSPS)"
-        metrics[0] = ("min_rx_msps", "Slower receiver (MSPS)")
-    groups = {}
-    for row in rows:
-        key = (row["encoding"], row["receivers"], row["packet_samples"], row["strategy"])
-        groups.setdefault(key, []).append(row)
-    scale = {"lost_samples": 1e6, "p99_us": 1000}
-    colors = {}
-    for ax, (field, label) in zip(axes.flat, metrics):
-        for (fmt, count, block, strategy), group in groups.items():
-            by_rate = {}
-            for row in group:
-                if row[field] is not None:
-                    by_rate.setdefault(row[target], []).append(row[field])
-            rates = sorted(by_rate)
-            medians = [np.median(by_rate[r]) / scale.get(field, 1) for r in rates]
-            color = colors.setdefault((fmt, count, block), f"C{len(colors) % 10}")
-            ax.plot(rates, medians, "--x" if strategy == "poll" else "-o", color=color,
-                    label=f"{fmt}, {count} RX, {block} pairs, {strategy}")
-        ax.set(xlabel=xlabel, ylabel=label)
-        ax.set_ylim(bottom=0)
-        ax.grid(alpha=.2)
-    fig.legend(*axes[0, 0].get_legend_handles_labels(), loc="outside lower center",
-               ncols=min(3, len(groups)), fontsize=8)
-    fig.suptitle("UDP loopback · median per target · synthetic samples · no disk writes")
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
+
+def _sweep(a, rates):
+    placements = [(a.tx_cpu, a.rx_cpu)]
+    if a.compare_auto:
+        placements.insert(0, (None, None))
+    variants = list(itertools.product(a.warmup_ms, placements))
+    for repeat in range(a.repeat):
+        for case in itertools.product(a.receivers, a.blocks, rates, a.encodings, a.strategies):
+            # Alternate order so a single variant doesn't always go first.
+            for warmup, cpus in (reversed(variants) if repeat % 2 else variants):
+                yield *case, warmup, cpus
 
 
 def main():
@@ -124,12 +167,43 @@ def main():
     p.add_argument("--seconds", type=float, default=1)
     p.add_argument("--repeat", type=int, default=1)
     p.add_argument("--buffer-bytes", type=int)
+    p.add_argument("--trace-stride", type=int, default=32, help="time every Nth packet per stream")
     p.add_argument("--strategies", choices=("poll", "drain"), nargs="+", default=["drain"])
-    p.add_argument("--plot", action="store_true")
+    p.add_argument("--warmup-ms", type=int, nargs="+",
+                   help="pause after receiver probe, once per trial (record default 50 ms)")
+    p.add_argument("--tx-cpu", type=int, help="Linux sender CPU number")
+    p.add_argument("--rx-cpu", type=int, help="Linux receiver CPU number")
+    p.add_argument("--compare-auto", action="store_true", help="also test without pinning")
+    p.add_argument("--record", action="store_true", help="write and verify SigMF on each trial")
+    p.add_argument("--keep-recordings", action="store_true", help="retain verified files with --record")
+    p.add_argument("--fresh-process", action="store_true", help="start a new Python process per trial")
+    p.add_argument("--plot", action=argparse.BooleanOptionalAction,
+                   help="generate comparison plots (automatic with the plot extra)")
     a = p.parse_args()
     if not a.msps and not a.rates:
         a.rates = [100, 400, 600, 800]
     rates = a.msps or a.rates
+    if not 1 <= a.trace_stride < 2**32:
+        p.error("--trace-stride must be a positive 32-bit integer")
+    if a.buffer_bytes is not None and not 0 < a.buffer_bytes < 2**31:
+        p.error("--buffer-bytes must be a positive signed 32-bit integer")
+    if a.keep_recordings and not a.record:
+        p.error("--keep-recordings requires --record")
+    if a.compare_auto and a.tx_cpu is None and a.rx_cpu is None:
+        p.error("--compare-auto requires --tx-cpu or --rx-cpu")
+    try:
+        check_cpu(a.tx_cpu)
+        check_cpu(a.rx_cpu)
+    except ValueError as exc:
+        p.error(str(exc))
+    if a.warmup_ms is None:
+        a.warmup_ms = [50] if a.record else [None]
+    elif any(not 0 <= ms <= 2**31 - 1 - 2000 for ms in a.warmup_ms):
+        p.error("--warmup-ms must be nonnegative and fit the receiver timeout")
+    if a.plot is None:
+        a.plot = find_spec("matplotlib") is not None
+    elif a.plot and find_spec("matplotlib") is None:
+        p.error("--plot needs matplotlib, install the plot extra")
     if (any(rate <= 0 or not math.isfinite(rate) for rate in rates)
             or not math.isfinite(a.seconds) or a.seconds <= 0 or a.repeat < 1
             or any(b < 1 for b in a.blocks)):
@@ -140,29 +214,47 @@ def main():
         limit = _stream.max_samples(fmt, 1500)
         if any(b > limit for b in a.blocks):
             p.error(f"MTU 1500 allows up to {limit} IQ pairs per packet for {fmt}")
+    if a.output.exists():
+        p.error("choose a new output directory")
     a.output.mkdir(parents=True)
     environment = {"platform": platform.platform(), "python": platform.python_version(),
                    "mode": "loopback", "wire_version": WIRE_VERSION,
-                   "header_bytes": _stream.HEADER_SIZE, "options": vars(a)}
+                   "header_bytes": _stream.HEADER_SIZE, "options": vars(a),
+                   "argv": sys.argv[1:], "trace_stride": a.trace_stride,
+                   "allowed_cpus": sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None}
     (a.output / "environment.json").write_text(json.dumps(environment, default=str, indent=2))
     codecs = [codec_bench(fmt) for fmt in a.encodings]
     (a.output / "codecs.json").write_text(json.dumps(codecs, indent=2))
     rows = []
-    sweep = itertools.product(range(a.repeat), a.receivers, a.blocks, rates, a.encodings, a.strategies)
     with (a.output / "results.csv").open("w", newline="") as file:
-        for index, (_, count, block, target, fmt, strategy) in enumerate(sweep, start=1):
+        for index, case in enumerate(_sweep(a, rates), start=1):
+            count, block, target, fmt, strategy, warmup, (tx_cpu, rx_cpu) = case
             mbps = target * 8 * WIDTH[fmt] * count if a.msps else target
             rate = max(1, round(mbps * 1e6 / (8 * WIDTH[fmt] * count)))
             run = raw_run(index, 1_090_000_000, rate, fmt)
-            row = loopback(run, count, max(1, round(rate * a.seconds)), block, mbps,
-                           a.buffer_bytes, strategy=strategy)
+            args = (a.output, a.record, a.keep_recordings, run, count,
+                    max(1, round(rate * a.seconds)), block, mbps, a.buffer_bytes)
+            options = dict(strategy=strategy, warmup_ms=warmup, tx_cpu=tx_cpu, rx_cpu=rx_cpu,
+                           stride=a.trace_stride)
+            if a.fresh_process:
+                with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
+                    row = pool.submit(_trial, *args, **options).result()
+            else:
+                row = _trial(*args, **options)
             if not rows:
                 writer = csv.DictWriter(file, fieldnames=row.keys())
                 writer.writeheader()
             rows.append(row)
             writer.writerow(row)
             file.flush()
-            print(f"{strategy} {fmt} {count} RX {block} pairs, target {mbps:g} Mb/s, "
-                  f"received {row['received_mbps']:.1f} Mb/s, lost {row['lost_samples']} pairs")
-    if a.plot:
-        plot(rows, a.output / "loopback.png", fixed_samples=bool(a.msps))
+            placement = "/".join("auto" if cpu is None else str(cpu) for cpu in (tx_cpu, rx_cpu))
+            lead = "no probe" if warmup is None else f"{warmup} ms lead"
+            print(f"Run {index} {strategy} {fmt} {count} RX {block} pairs, {lead}, CPU {placement}, "
+                  f"target {mbps:g} Mb/s, "
+                  f"received {row['received_mbps']:.1f} Mb/s, lost {row['lost_samples']} pairs",
+                  flush=True)
+            if a.record:
+                print(f"  Verified {row['verified_iq']} IQ pairs, missing in first {STARTUP_MS} ms "
+                      f"{row['startup_lost_samples']}, later {row['later_lost_samples']}", flush=True)
+    write_report(rows, a.output, environment, fixed_samples=bool(a.msps))
+    print(f"Report saved to {a.output / 'report.md'}")

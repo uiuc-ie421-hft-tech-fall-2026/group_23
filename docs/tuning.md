@@ -37,18 +37,192 @@ pluto-bench captures/large-buffer --msps 6 8 --encodings ci16_le ci12_packed_le 
 * The sender packs synthetic 12-bit counts and paces against a monotonic
   clock, spinning for short waits. `poll` waits before every packet.
   `drain` keeps receiving until the socket is empty. The receiver validates
-  headers and orders samples. This test skips disk writes and decoding.
+  headers and orders samples. The default discard mode skips disk writes and decoding.
   `codecs.json` measures conversions separately, including memory allocation.
 * `environment.json` describes the run. `results.csv` includes actual
   socket buffer size, sender/receiver payload rates, aggregate MSPS,
   slowest receiver MSPS, CPU time as percent of one core, losses and
-  timing. `--plot` writes `loopback.png`. A target sets the sample count.
+  timing. A target sets the sample count.
   If sending stalls, the run can last longer. Rates use the longer of the
   send interval and the first-to-last receive interval.
 * Every 32nd sequence per stream is timed just before send and just after
   receive using one host clock. p50 and p99 include host scheduling and
   queuing for delivered packets only. A sample index tells us relative
   signal time. It cannot measure one-way latency across machines by itself.
+
+## Recording benchmarks
+
+Start with a small local test. This command writes the two SigMF streams
+and checks the retained samples against a known pattern.
+
+```sh
+pluto-bench captures/record-smoke --record --keep-recordings --msps 0.5 \
+  --encodings ci12_packed_le --blocks 480 --strategies poll --seconds 0.2
+```
+
+To repeat the one-second hft02 comparison on Linux, verify the CPU IDs
+with `taskset -pc $$` and `lscpu -e=CPU,CORE,SOCKET`. Choose two allowed
+CPUs on different physical cores. Replace 1 and 2 below if needed.
+
+```sh
+nice -n 10 pluto-bench captures/record-affinity --record --msps 12.5 \
+  --encodings ci12_packed_le --receivers 2 --blocks 480 --strategies poll \
+  --warmup-ms 50 --tx-cpu 1 --rx-cpu 2 --compare-auto \
+  --seconds 1 --repeat 2 --fresh-process --trace-stride 1
+```
+
+* **Startup.** Recording defaults to a 50 ms delay. The benchmark queues
+  one loopback packet with a separate run ID, waits for the receiver to
+  consume it, then pauses once before sending the measured data. The probe
+  is excluded from the recording and counters. `--warmup-ms 0 50` tests
+  both delays with the same probe. For discard runs, omitting the option
+  preserves the original immediate start without a probe.
+* **Placement.** Automatic scheduling works on macOS and Linux.
+  `--tx-cpu` and `--rx-cpu` independently pin the benchmark threads on Linux
+  and restore their previous affinity on exit. `--compare-auto` adds
+  unpinned trials. Repetitions alternate the order of the delay and
+  placement combinations. `--fresh-process` starts a new interpreter for
+  each trial. `--trace-stride 1` timestamps every packet, increasing CPU
+  and memory use compared with the default stride of 32.
+* **Recording.** The receiver writes `ci16_le` files for every wire
+  encoding. Storage per trial is four bytes × pairs per RX × RX count.
+  The verifier reads each stream back and checks the sample rate, stream
+  identity, segment layout, counts and retained I/Q values. For `ci8`
+  it compares against the expected quantized values. A mismatch stops
+  the run. Missing samples remain visible in the report even when all
+  retained samples pass verification. By default each trial cleans up its
+  temporary files before the next one. `--keep-recordings` keeps each
+  verified run under `recordings/run-NNNN/`, including its `stats.json`.
+* **Reporting.** Open `report.md` for the comparison and command.
+  `summary.csv` groups repeated settings and reports median rates, CPU and
+  latency alongside total losses and verified pairs. `results.csv` keeps
+  each trial, including `first_us` when the first sent packet arrived first.
+  `startup_lost_samples` covers the first 20 ms of intended sample time
+  across both receivers, or the full trial if shorter. `later_lost_samples`
+  covers the rest. Both fields are blank in discard mode. The split uses
+  SigMF indices, independent of trace sampling. With matplotlib installed,
+  `loopback.png` is generated automatically. Use `--no-plot` to skip it or
+  `--plot` to require the dependency.
+
+The synthetic pattern repeats every packet. Sequence and sample counters
+track continuity. The value check detects incorrect decoding but identical
+payloads cannot distinguish a swap of two otherwise identical packets.
+Timing excludes the probe, warm-up, idle timeout and verification.
+
+## Linux loopback · 2026-12-21
+
+**Packet size without recording.** On hft02,
+both packet sizes delivered 600 Mb/s of packed 12-bit IQ with no gaps in
+three 15-second runs each. Increasing the block from 360 to 480 pairs cut
+median receiver CPU by 12 percentage points (23% relative). The median
+of the per-run p99 delays rose by 0.39 µs.
+
+| Pairs per packet | Packets/s, both RX | RX CPU (% of one logical core) | p50 µs | p99 µs | Missing pairs |
+|---:|---:|---:|---:|---:|---:|
+| 360 | 69,444 | 52.4 | 10.29 | 17.75 | 0 |
+| 480 | 52,083 | 40.4 | 10.44 | 18.14 | 0 |
+
+![Receiver CPU was lower with 480 pairs in all three rounds. Both sizes had p99 transport delays around 18 microseconds.](results/2026-12-21-linux-packets.png)
+
+Each receiver produces 12.5 million IQ pairs/s. Filling a block at that
+rate takes 28.8 µs for 360 pairs and 38.4 µs for 480. That extra 9.6 µs
+matters for live processing and falls outside the plotted transport times.
+A full 480-pair packet occupies 1,492 bytes at the IPv4 layer (1,440 IQ,
+24 I3, 8 UDP, 20 IPv4).
+
+### Reproduce the six runs
+
+The host used two Xeon E5-2643 v3 CPUs, Linux 5.15.0-176-generic x86_64,
+Python 3.12.16 and commit `21cbc1b` (I3 v2). Each round ran 360 first,
+then 480, using the default 212,992-byte receive buffer. CPU percentages
+cover the receiver thread alone. The paced sender used about one more core.
+
+```sh
+nice -n 10 pluto-bench captures/linux-sustained-replay --msps 12.5 \
+  --encodings ci12_packed_le --receivers 2 --blocks 360 480 \
+  --strategies poll --repeat 3 --seconds 15
+```
+
+### What the other sweeps establish
+
+[All 100 trials](results/2026-12-21-linux-loopback.csv) account for
+6,289,625,000 synthetic IQ pairs. Every trial reported zero lost packets,
+missing pairs, duplicates, reordered packets and invalid packets. Use
+`sweep` and `run_id` together to identify a trial. A blank
+`requested_buffer_bytes` means the OS default. `buffer_bytes` records the
+size read back from the socket.
+
+| Comparison | Trials | Observation |
+|---|---:|---|
+| 16-bit rate sweeps, 1 s | 25 | The highest target was 1,000 Mb/s. Median received payload there was 999.99 Mb/s on loopback. |
+| Encoding, 1 s | 27 | At 12.5 MSPS per RX, 16-bit, packed 12-bit and 8-bit used 800, 600 and 400 Mb/s respectively. Only 8-bit reduced precision. |
+| Packet size, 2 s | 12 | With `drain`, median RX CPU fell from 74.6% at 128 pairs to 39.4% at 480. |
+| Receive strategy, 2 s | 18 | At 480 pairs, `poll` used 38.5% versus 45.0% for `drain`. The p99 medians were 13.36 and 12.69 µs. |
+| Packet size, 15 s | 6 | See the matched rounds above. |
+| Socket buffer, 5 s | 12 | All four reported sizes (64, 128, 208 and 416 KiB) handled 600 Mb/s. Keep the default for the next comparison. |
+
+The 1,000 Mb/s result excludes headers and never traversed a physical
+interface. These 100 trials measured reception without recording.
+
+### Recording startup on hft02
+
+**Giving the receiver 50 ms before transmission produced four complete
+200 ms recordings.** Starting immediately produced one complete recording
+in four attempts. Each attempt sent 5 million IQ pairs across two streams.
+
+| Extra delay before sending | Complete runs | Socket drops | Missing IQ in first 20 ms | Missing IQ in remaining 180 ms | Loss overall |
+|---|---:|---:|---:|---:|---:|
+| 0 ms | 1/4 | 682 | 315,360 | 12,000 | 1.637% |
+| 50 ms | 4/4 | 0 | 0 | 0 | 0% |
+
+The first tenth of the stream accounted for 96.3% of missing pairs.
+In the fourth immediate-start trial the first 20 ms were intact, then
+25 packets went missing. Check the whole recording even when startup
+looks clean. The delay was a one-time pause before the first data packet.
+Its minimum effective value remains unknown.
+
+The [16 diagnostic trials](results/2026-12-21-linux-startup.csv) came
+from two separate experiments. Each ran in a fresh process at `nice -n 10`
+with `poll`, 480 pairs per packet, packed 12-bit IQ and 12.5 MSPS per RX.
+The sender waited until the receiver consumed a probe with a different run
+ID. Both threads traced every data packet. The window boundaries follow
+the original sample indices, including any packet that crosses 20 ms.
+
+* **Core placement, 20 ms.** In two trials per condition, assigning the
+  sender and receiver to CPUs 1 and 2 on separate physical cores reduced
+  aggregate loss from 53.184% to 0.192% with recording off and from
+  61.392% to 44.208% with recording on. The blank later window is outside
+  the test duration.
+* **Start delay, 200 ms.** Both threads kept the same CPU assignments
+  across all eight recordings. Median receiver time waiting to run during
+  the measured send interval fell from 7.609 ms to about 0.020 ms with
+  the delay. File sizes matched received counts at four bytes per pair.
+
+### One-second recording check
+
+**Keep automatic CPU placement as the baseline for the next recording
+test.** With the same probe and 50 ms pause, both automatic and pinned
+placement delivered all expected samples in [four one-second trials](results/2026-12-21-linux-recording.csv).
+Each trial started in a fresh process. The order was automatic, pinned,
+pinned, automatic. The pinned trials used CPU 1 for TX and CPU 2 for RX.
+
+| CPU placement | Complete runs | Received payload per run | Verified IQ pairs across runs | Missing pairs |
+|---|---:|---:|---:|---:|
+| Automatic | 2/2 | 600.01 Mb/s | 50,000,000 | 0 |
+| Separate cores | 2/2 | 600.01 Mb/s | 50,000,000 | 0 |
+
+Each file contained 12.5 million pairs. The check reopened both SigMF
+recordings, checked the receiver IDs and sample rates, and compared every
+saved I and Q value with the repeating synthetic packet pattern. All
+four runs had zero gaps in both the first 20 ms and the remaining 980 ms.
+The rate uses the longer of the send and receive intervals and excludes
+the startup pause, idle timeout and file verification. With two runs per
+setting, these results leave the effect of affinity on longer runs open.
+
+At 600 Mb/s, packed input is 75 MB/s and the two `ci16_le` files together
+need 100 MB/s. Short writes can finish in the OS page cache. Longer
+recordings and a separate two-host NIC test are still needed to evaluate
+sustained storage and physical network performance.
 
 ## Results · 2026-12-20
 
@@ -91,6 +265,11 @@ before choosing a default or claiming a sustainable rate. These tests say
 nothing definitive about the cause of the reported 50–60 MB/s on the Pluto+.
 
 ## Two-host test without the radio
+
+For separate processes, `pluto-send --warmup-ms 50` adds a one-time delay
+before transmitting (default 0). Only the benchmark uses the local probe.
+Start `pluto-receive` first. The standalone tools support `--tx-cpu` on
+the sender and `--rx-cpu` on the receiver on Linux.
 
 Use two hosts on the same wired test link. Start the receiver first, replacing
 `RECEIVER_IP` with its interface address on both machines. These commands
