@@ -92,8 +92,9 @@ station sits away from DC/LO leakage. Pick gains so `peak_dbfs` is about
 ```sh
 uv run pluto-capture --uri ip:BOARD --ssh-host BOARD --lo 90.8 --rate 2.4 --gain 30 30 \
     --refclk <source> --seconds 30 --out captures/c5
-uv run pluto-narrow --station 91.5 captures/c5/run*_rx0_wb.sigmf-meta captures/c5/run*_rx1_wb.sigmf-meta
-uv run --extra plot pluto-caf captures/c5/run*_rx0_wb_915.sigmf-meta captures/c5/run*_rx1_wb_915.sigmf-meta \
+R=$(ls -d captures/c5/run* | grep -v _ | tail -1)     # the run directory pluto-capture just wrote
+uv run pluto-narrow --station 91.5 $R/rx0_ch000.sigmf-meta $R/rx1_ch000.sigmf-meta   # writes ${R}_915/
+uv run --extra plot pluto-caf ${R}_915/rx0_ch000.sigmf-meta ${R}_915/rx1_ch000.sigmf-meta \
     --cpi 1.0 --plot caf_c5.png
 ```
 

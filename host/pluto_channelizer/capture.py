@@ -1,13 +1,14 @@
 """pluto-capture: coherent RX1+RX2 capture from the Pluto+ to I1 (SigMF) recordings.
 
-Writes one wideband recording per RX (run<id>_rx0_wb, run<id>_rx1_wb) with the
+Writes a raw (JSON v2) run directory, `run<id>/` with `run.json`, `rx0_ch000` and
+`rx1_ch000` (docs/interfaces.md, I1), with the
 full I1 metadata: hardware identity, every RF setting, and a dump of every
-readable IIO attribute (plutoch:iio). Both RX share one sample clock, so
+readable IIO attribute (`pluto:hardware.iio`). Both RX share one sample clock, so
 sample index n is the same instant on both files.
 
 Overflow: libiio 0.x drops samples silently when the host can't keep up.
 We can't see the drop, so buffers that took much longer than their duration
-are recorded as `plutoch:overflow_suspected` annotations; treat those
+are recorded as `pluto:overflow_suspected` annotations; treat those
 regions with suspicion. Keep the rate low (2.4 MS/s is plenty for one FM
 station) and kernel buffers high.
 
@@ -23,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import sigmf_io
+from . import runcfg, sigmf_io
 
 
 def iio_dump(ctx) -> dict:
@@ -118,14 +119,16 @@ def capture(sdr, outdir: Path, seconds: float, run_id: int, device: dict, rf: di
     n_buf = int(sdr.rx_buffer_size)
     buf_s = n_buf / fs
     total = int(np.ceil(seconds * fs / n_buf))
+    # I1: a raw (JSON v2) run directory, one rx{N}_ch000 stream per RX.
+    sigmf_io.write_run(outdir, runcfg.raw_run(run_id, int(sdr.rx_lo), fs, receivers=[
+        {"rx_id": 0, "chain": "RX1", "role": "reference"}, {"rx_id": 1, "chain": "RX2", "role": "surveillance"}]))
     writers = []
     for rx in range(2):
-        g = sigmf_io.global_meta(datatype="ci16_le", sample_rate=fs, run=None, rx_id=rx, channel_id=None,
-                                 sample_bits=12, device=device, rf=rf, iio=iio,
+        g = sigmf_io.global_meta(sample_rate=fs, run_id=run_id, rx_id=rx, channel_id=None, source="pyadi-iio",
+                                 adc_bits=12, hardware={**device, "iio": iio}, receiver=rf.get(str(rx)),
                                  recorder=sigmf_io.recorder_id("pluto-capture"),
                                  hw=f"{device.get('board')} RX{rx + 1}")
-        g["plutoch:run_id"] = run_id
-        writers.append(sigmf_io.Writer(outdir / sigmf_io.stream_name(run_id, rx, None), g, int(sdr.rx_lo)))
+        writers.append(sigmf_io.Writer(outdir / sigmf_io.stream_name(rx, None), g, int(sdr.rx_lo)))
     suspects = 0
     idx = 0
     p_sum = [0.0, 0.0]
@@ -137,8 +140,7 @@ def capture(sdr, outdir: Path, seconds: float, run_id: int, device: dict, rf: di
         if b and now - t_prev > slow_factor * buf_s:
             suspects += 1
             for w in writers:
-                w.annotate(w.written, n_buf, **{"plutoch:overflow_suspected": True,
-                                                 "plutoch:refill_s": round(now - t_prev, 4)})
+                w.annotate(w.written, n_buf, overflow_suspected=True, refill_s=round(now - t_prev, 4))
         t_prev = now
         for rx, w in enumerate(writers):
             d = np.asarray(data[rx])
@@ -149,10 +151,13 @@ def capture(sdr, outdir: Path, seconds: float, run_id: int, device: dict, rf: di
         idx += n_buf
         if progress and b % max(1, int(1 / buf_s)) == 0:
             progress(f"{idx / fs:6.1f} s captured, {suspects} slow buffers")
-    paths = [w.close() for w in writers]
     fsq = 2048.0 ** 2                          # 12-bit full scale, per I or Q
     level = {f"rx{rx}": {"rms_dbfs": round(10 * np.log10(max(p_sum[rx] / max(total, 1), 1e-12) / (2 * fsq)), 1),
                          "peak_dbfs": round(20 * np.log10(max(peak[rx], 1e-6) / 2048.0), 1)} for rx in range(2)}
+    for rx, w in enumerate(writers):
+        w.meta["global"]["pluto:capture"] = {"buffer_size": n_buf, "buffers": total, "slow_buffers": suspects,
+                                             "slow_factor": slow_factor, **level[f"rx{rx}"]}
+    paths = [w.close() for w in writers]
     return {"paths": [str(p) for p in paths], "samples": idx, "seconds": idx / fs, "slow_buffers": suspects,
             "level": level}
 
@@ -194,8 +199,8 @@ def main(argv=None) -> None:
     ssh = ssh_facts(a.ssh_host)
     dev = device_info(iio, ssh, a.refclk)
     rf = rf_settings(sdr, iio, a.refclk)
-    a.out.mkdir(parents=True, exist_ok=True)
-    res = capture(sdr, a.out, a.seconds, int(time.time()), dev, rf, iio)
+    run_id = int(time.time()) & 0xFFFFFFFF
+    res = capture(sdr, a.out / f"run{run_id}", a.seconds, run_id, dev, rf, iio)
     print(json.dumps(res, indent=1))
 
 
