@@ -1,8 +1,9 @@
 """Is anything connected to RX1/RX2? Tune a few busy bands and compare.
 
-An antenna shows strong narrow signals (TV, LTE, FM) far above the noise:
-a high peak-to-median ratio in the spectrum. An open or terminated input
-shows only a flat noise floor. The radio's original LO, rate, bandwidth and
+With an antenna, the level (rms) changes a lot from band to band: TV and LTE
+fill the 2.4 MHz window and sit well above the noise. Narrow carriers give a
+high spectral peak-to-median ratio. An open or terminated input reads the
+same noise floor on every band, with peak/median about 11 dB. The radio's original LO, rate, bandwidth and
 gain settings are restored at the end.
 
     uv run python scripts/antenna_check.py --uri ip:10.30.200.47
@@ -50,7 +51,8 @@ def main():
         for ch in (0, 1):
             setattr(sdr, f"gain_control_mode_chan{ch}", "manual")
             setattr(sdr, f"rx_hardwaregain_chan{ch}", a.gain)
-        print(f"gain {a.gain} dB on both. peak/median > ~25 dB usually means a real signal.")
+        print(f"gain {a.gain} dB on both. Antenna: rms varies by >10 dB across bands, or peak/median > ~25 dB.")
+        print("Nothing connected: same rms on every band and peak/median ~11 dB.")
         print(f"{'MHz':>7}  {'RX1 rms':>8} {'RX1 pk/med':>10}  {'RX2 rms':>8} {'RX2 pk/med':>10}  band")
         for mhz, what in BANDS:
             sdr.rx_lo = int(mhz * 1e6)
