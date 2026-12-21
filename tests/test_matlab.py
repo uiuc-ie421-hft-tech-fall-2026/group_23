@@ -32,7 +32,7 @@ def test_matlab_matches_python_reference(tmp_path):
     rxs = synth.default_receivers(run, synth.Echo(62.5e-6, -180.0, -40.0))
     synth.write_recordings(tmp_path, run, st, rxs, 0.2, wideband=False, channels=True)
     # punch a gap into the surveillance file so the readers' zero-fill is compared too
-    base = tmp_path / "run7_rx1_ch5"
+    base = tmp_path / "rx1_ch005"
     rec = sigmf_io.read(base)
     g = dict(rec.meta["global"])
     iq = np.stack([rec.samples.real, rec.samples.imag], -1)
@@ -40,12 +40,12 @@ def test_matlab_matches_python_reference(tmp_path):
         w.write(iq[:30_000], 0)
         w.write(iq[30_256:], 30_256)
 
-    ref, surv, fs, _ = bistatic.load_pair(tmp_path / "run7_rx0_ch5", tmp_path / "gap_rx1")
+    ref, surv, fs, _ = bistatic.load_pair(tmp_path / "rx0_ch005", tmp_path / "gap_rx1")
     clean = bistatic.eca(ref, surv, 16, batch=20_000)
     c = bistatic.caf(ref, clean, fs, 40, 400)
 
     out = tmp_path / "P.bin"
-    text = run_matlab(f"compare_with_python('{tmp_path / 'run7_rx0_ch5'}', '{tmp_path / 'gap_rx1'}', "
+    text = run_matlab(f"compare_with_python('{tmp_path / 'rx0_ch005'}', '{tmp_path / 'gap_rx1'}', "
                       f"'{out}', 40, 400, 16, 20000)", tmp_path / "matlab.log")
     rows, cols, tau, fd = next(l for l in text.splitlines() if l.startswith("RESULT")).split()[1:]
     P = np.fromfile(out, np.float64).reshape(int(cols), int(rows)).T

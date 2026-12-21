@@ -41,26 +41,30 @@ def test_capture_writes_aligned_i1_recordings(tmp_path):
     sdr = FakeSDR(scenes())
     dev = capture.device_info({}, {}, "tcxo-40MHz")
     rf = capture.rf_settings(sdr, {}, "tcxo-40MHz")
-    res = capture.capture(sdr, tmp_path, 0.05, 1234, dev, rf, {}, progress=None)
+    res = capture.capture(sdr, tmp_path / "run1234", 0.05, 1234, dev, rf, {}, progress=None)
     assert res["samples"] == 8 * (1 << 14) and len(res["paths"]) == 2
     assert -30 < res["level"]["rx0"]["rms_dbfs"] < 0 and res["level"]["rx0"]["peak_dbfs"] <= 0
     meta = json.loads(open(res["paths"][1]).read())
     g = meta["global"]
-    assert g["plutoch:run_id"] == 1234 and g["plutoch:rx_id"] == 1 and g["plutoch:channel_id"] is None
-    assert g["plutoch:sample_bits"] == 12 and g["plutoch:rf"]["1"]["refclk_source"] == "tcxo-40MHz"
+    assert g["pluto:run_id"] == 1234 and g["pluto:rx_id"] == 1 and g["pluto:channel_id"] == 0
+    assert g["pluto:adc_bits"] == 12 and g["pluto:receiver"]["refclk_source"] == "tcxo-40MHz"
+    assert g["pluto:source"] == "pyadi-iio" and g["pluto:capture"]["buffers"] == 8
+    run = runcfg.load(tmp_path / "run1234" / "run.json")
+    assert run["mode"] == "raw" and run["input_sample_rate_hz"] == 2_400_000
     assert meta["captures"][0]["core:frequency"] == 98_400_000
-    r0, r1 = sigmf_io.read(tmp_path / "run1234_rx0_wb"), sigmf_io.read(tmp_path / "run1234_rx1_wb")
+    r0, r1 = sigmf_io.read(tmp_path / "run1234/rx0_ch000"), sigmf_io.read(tmp_path / "run1234/rx1_ch000")
     assert len(r0.samples) == len(r1.samples) == res["samples"]
 
 
 def test_narrow_then_caf_finds_the_echo(tmp_path):
     sdr = FakeSDR(scenes())
-    capture.capture(sdr, tmp_path, 0.6, 1, capture.device_info({}, {}, "x"), capture.rf_settings(sdr, {}, "x"),
+    capture.capture(sdr, tmp_path / "run1", 0.6, 1, capture.device_info({}, {}, "x"), capture.rf_settings(sdr, {}, "x"),
                     {}, progress=None)
     subprocess.run([sys.executable, "-m", "pluto_channelizer.narrow", "--station", "99.1",
-                    str(tmp_path / "run1_rx0_wb.sigmf-meta"), str(tmp_path / "run1_rx1_wb.sigmf-meta")],
+                    str(tmp_path / "run1/rx0_ch000.sigmf-meta"), str(tmp_path / "run1/rx1_ch000.sigmf-meta")],
                    check=True, capture_output=True)
-    ref, surv, fs, _ = bistatic.load_pair(tmp_path / "run1_rx0_wb_991", tmp_path / "run1_rx1_wb_991")
+    ref, surv, fs, _ = bistatic.load_pair(tmp_path / "run1_991/rx0_ch000", tmp_path / "run1_991/rx1_ch000")
+    assert runcfg.load(tmp_path / "run1_991/run.json")["center_frequency_hz"] == 99_100_000
     assert fs == 400_000
     clean = bistatic.eca(ref, surv, 16)
     tau, fd, snr = bistatic.caf(ref, clean, fs, 40, 200).peak()
