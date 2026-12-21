@@ -50,6 +50,12 @@ with no drops and low latency. Needs no PL changes.
 Goal: extract N chosen FM channels in the PL so the link carries only those.
 Nearly all of it runs in simulation against `pfb.py`.
 
+**Direction change (Prof. Lariviere, 2026-12-20):** he prefers the channelizer
+on the **Alveo U55C** over the Pluto+, as a Vitis/XRT-compatible kernel in
+the standard shell, with data to and from the host over PCIe. Build it on
+hft06; the U55C is on hft02 (currently not visible to `xrt-smi`). Jaymil
+owns this stream, so B5–B9 are his to re-plan. See `docs/board.md`.
+
 - [ ] B1. Read up on PFBs (see `docs/channelizer.md` reading list)
 - [ ] B2. Decide on critically sampled vs 2× oversampled PFB; update `pfb.py` and tests
 - [ ] B3. Pick fs and M (power of 2) so the bins line up with the 200 kHz FM grid; publish as I2

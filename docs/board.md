@@ -122,6 +122,22 @@ What hft02 has, per Oviyan's read-only inspection on 2026-12-21:
 - Other groups use the same board, so coordinate a window before captures
   or setting changes.
 
+From Prof. Lariviere on Discord, 2026-12-20:
+- **Put data on `/mnt/hd2/fa26-ie421-grp23`.** `/home` on hft02 has
+  very little space.
+- **The team also has hft06** through Guacamole: 16 cores up to 5.8 GHz,
+  with Vivado 2024.2 and 2025.1 installed. Build FPGA designs there.
+- **hft02 has an Alveo U55C** that XRT should control. As of 2026-12-20
+  evening, `xrt-smi examine` showed zero devices on hft02. The professor
+  may move us to another machine for it.
+- **He'd rather the channelizer target the U55C than the Pluto+** ("there
+  isn't 'one' Pluto+"). It should be Vitis/XRT compatible so it loads in
+  the standard shell, taking data to and from the host over PCIe. AMD's
+  official GitHub examples of adding custom IP to an XRT shell design are
+  the starting point. Jaymil has the PFB built on hft06.
+- He was burning a microSD with a new board image.
+- Jaymil confirmed `ssh root@10.30.200.47` from hft02 reaches the Pluto+.
+
 That means:
 
 - **Throughput and host tuning (A3, A7–A9) must run on a host on the same
@@ -142,7 +158,8 @@ decide whether FM capture is possible at all.
    Still open: can we get file transfer, or plain SSH to hft02?
 2. **Lab host (hft02).** Do we have sudo there to tune the NIC
    (`ethtool`, IRQ affinity, `isolcpus`) and install `libiio-utils`?
-   Where can multi-GB captures go (home has about 25 GiB)?
+   (Storage is answered: `/mnt/hd2/fa26-ie421-grp23`.) Why does
+   `xrt-smi` see no U55C on hft02?
 3. **What we can't do remotely.** Who reboots or power-cycles (is there a
    smart plug or remote reset)? What's the recovery plan for a failed
    flash? Can we change U-Boot settings ourselves?

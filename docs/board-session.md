@@ -6,7 +6,11 @@ SSH. Do the items in order: each one unblocks the next. Write answers into
 Every command runs **on hft02** (reached through Guacamole, see
 `docs/board.md`). `BOARD` is the Pluto+, currently `10.30.200.47`; it's
 DHCP, so confirm it each session. The board is shared, so agree a time
-window first.
+window first. Captures go on the group disk, not `/home`:
+
+```sh
+C=/mnt/hd2/fa26-ie421-grp23/captures && mkdir -p $C
+```
 
 ## 0. One-time setup on hft02 (no root needed)
 
@@ -71,8 +75,8 @@ more echo SNR than FM and 125 m range resolution at 2.4 MS/s (see
 `docs/bistatic-radar.md`).
 
 ```sh
-uv run pluto-capture --uri ip:BOARD --lo 527 --rate 2.4 --gain 20 20 --refclk <source> --seconds 30 --out captures/atsc
-R=$(ls -d captures/atsc/run* | tail -1)
+uv run pluto-capture --uri ip:BOARD --lo 527 --rate 2.4 --gain 20 20 --refclk <source> --seconds 30 --out $C/atsc
+R=$(ls -d $C/atsc/run* | tail -1)
 uv run --extra plot pluto-caf $R/rx0_ch000.sigmf-meta $R/rx1_ch000.sigmf-meta \
     --cpi 0.5 --max-doppler 400 --plot caf_atsc.png
 ```
@@ -98,7 +102,7 @@ and with only voltage0/voltage1 (1 RX). Log each row in `docs/tuning.md`
 ## 4. RX health and coherence (before trusting any radar capture)
 
 ```sh
-uv run pluto-capture --uri ip:BOARD --lo 90.8 --rate 2.4 --gain 30 30 --seconds 2 --out captures/health
+uv run pluto-capture --uri ip:BOARD --lo 90.8 --rate 2.4 --gain 30 30 --seconds 2 --out $C/health
 ```
 
 - Compare `level.rx0` and `level.rx1` in the output. Equal antennas
@@ -117,8 +121,8 @@ station sits away from DC/LO leakage. Pick gains so `peak_dbfs` is about
 
 ```sh
 uv run pluto-capture --uri ip:BOARD --ssh-host BOARD --lo 90.8 --rate 2.4 --gain 30 30 \
-    --refclk <source> --seconds 30 --out captures/c5
-R=$(ls -d captures/c5/run* | grep -v _ | tail -1)     # the run directory pluto-capture just wrote
+    --refclk <source> --seconds 30 --out $C/c5
+R=$(ls -d $C/c5/run* | grep -v _ | tail -1)     # the run directory pluto-capture just wrote
 uv run pluto-narrow --station 91.5 $R/rx0_ch000.sigmf-meta $R/rx1_ch000.sigmf-meta   # writes ${R}_915/
 uv run --extra plot pluto-caf ${R}_915/rx0_ch000.sigmf-meta ${R}_915/rx1_ch000.sigmf-meta \
     --cpi 1.0 --plot caf_c5.png
@@ -135,4 +139,4 @@ sit at an excess range and Doppler that `pluto-geometry` can explain.
 - Answers to the open questions → `docs/board.md`.
 - Commands that worked, and the U-Boot values before and after → `docs/board.md`.
 - Throughput rows → `docs/tuning.md`.
-- Where the captures live on LABHOST (they're too big for git).
+- Where the captures live (under `/mnt/hd2/fa26-ie421-grp23`; they're too big for git).
