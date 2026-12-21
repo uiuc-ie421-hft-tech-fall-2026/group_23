@@ -1,7 +1,7 @@
 function [x, info] = read_sigmf_stream(base, zeroFill)
 %READ_SIGMF_STREAM Read one I1 recording (docs/interfaces.md) into a complex column.
-%   [x, info] = read_sigmf_stream('captures/run7_rx1_ch5') reads
-%   run7_rx1_ch5.sigmf-meta/.sigmf-data. Samples lost in transit are not in
+%   [x, info] = read_sigmf_stream('captures/run7/rx1_ch005') reads
+%   rx1_ch005.sigmf-meta/.sigmf-data in a run directory. Samples lost in transit are not in
 %   the file; with zeroFill (default true) they come back as zeros, so x(n)
 %   is stream sample index info.start_index + n - 1 on every receiver.
 %
