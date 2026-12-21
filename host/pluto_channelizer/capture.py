@@ -159,7 +159,7 @@ def capture(sdr, outdir: Path, seconds: float, run_id: int, device: dict, rf: di
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--uri", default="ip:10.30.200.22", help="libiio URI of the board")
+    ap.add_argument("--uri", default="ip:10.30.200.47", help="libiio URI of the board (as seen from hft02; DHCP)")
     ap.add_argument("--ssh-host", help="also read /opt/VERSIONS and PSS_IDCODE over ssh (key auth)")
     ap.add_argument("--lo", type=float, default=100.0, help="RX LO in MHz (e.g. the station, or 0.7 MHz off it)")
     ap.add_argument("--rate", type=float, default=2.4, help="MS/s per channel (2.4 -> narrows to 400 kS/s by 6)")

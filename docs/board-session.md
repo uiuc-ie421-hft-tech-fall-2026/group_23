@@ -3,16 +3,28 @@
 An ordered checklist for the first session with a Pluto+, done over Zoom +
 SSH. Do the items in order: each one unblocks the next. Write answers into
 `docs/board.md` and measurements into `docs/tuning.md` as you go.
-Replace `BOARD` with the board's address (last seen at `10.30.200.22`) and
-`LABHOST` with the lab machine on the same LAN.
+Every command runs **on hft02** (reached through Guacamole, see
+`docs/board.md`). `BOARD` is the Pluto+, currently `10.30.200.47`; it's
+DHCP, so confirm it each session. The board is shared, so agree a time
+window first.
 
-## 0. Before the call (on your machine)
+## 0. One-time setup on hft02 (no root needed)
+
+hft02 has Python 3.10 and no `uv`; we need 3.11+. `uv` installs into
+`~/.local/bin` and fetches its own Python:
 
 ```sh
-sudo xbps-install -S libiio libiio-tools iperf3     # Void; apt: libiio-utils iperf3
-uv sync --extra sdr --extra plot                    # pyadi-iio + matplotlib
-iio_info -u ip:BOARD | head                         # only works once we can reach the board
+curl -LsSf https://astral.sh/uv/install.sh | sh && . ~/.local/bin/env
+git clone https://github.com/AamindMandragora/pluto-channelizer && cd pluto-channelizer
+git checkout advay/illuminators                     # or main, once the stack is merged
+uv sync --extra sdr --extra plot
+uv run python -c "import adi, iio; print(iio.version)"   # should print libiio (0, 23, ...)
 ```
+
+hft02's libiio is 0.23, but we lock pylibiio 0.25. If the import fails or
+prints a version error, run `uv pip install pylibiio==0.23.1` and record
+it. If the host has no `iio_info`/`iio_readdev`, use the Python
+equivalents in steps 1 and 3, or ask for `libiio-utils`.
 
 Ask first (see "Open questions" in `docs/board.md`): how we reach the board
 and the lab host, who can power-cycle it, whether we may touch U-Boot, and
