@@ -9,9 +9,40 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-REQUIRED = ("format_version", "run_id", "center_frequency_hz", "input_sample_rate_hz",
-            "num_bins", "oversampling_factor", "output_sample_rate_hz", "receivers",
-            "selected_channels")
+BASE = ("format_version", "run_id", "center_frequency_hz", "input_sample_rate_hz")
+REQUIRED = BASE + ("num_bins", "oversampling_factor", "output_sample_rate_hz", "selected_channels")
+ENCODINGS = ("ci16_le", "ci12_packed_le", "ci8")
+
+
+def mode(run: dict) -> str:
+    return run.get("mode", "fm")
+
+
+def encoding(run: dict) -> str:
+    return run.get("wire_encoding", "ci16_le")
+
+
+def raw_run(run_id: int, center_hz: int, fs: int, wire_encoding: str = "ci16_le",
+            receivers: list[dict] | None = None) -> dict:
+    """JSON v2 raw profile: one unchannelized stream per RX, channel 0 on disk, 0xFFFF on the wire."""
+    run = {"format_version": 2, "run_id": run_id, "mode": "raw", "center_frequency_hz": center_hz,
+           "input_sample_rate_hz": fs, "wire_encoding": wire_encoding}
+    if receivers:
+        run["receivers"] = receivers
+    validate(run)
+    return run
+
+
+def stream_rate(run: dict, channel_id: int) -> int:
+    if mode(run) == "raw" or channel_id == 0xFFFF:
+        return run["input_sample_rate_hz"]
+    return run["output_sample_rate_hz"]
+
+
+def stream_frequency(run: dict, channel_id: int) -> int | None:
+    if mode(run) == "raw" or channel_id == 0xFFFF:
+        return run["center_frequency_hz"]
+    return next((c["center_frequency_hz"] for c in run["selected_channels"] if c["channel_id"] == channel_id), None)
 
 
 def bin_offset_hz(channel_id: int, fs: int, m: int) -> int:
@@ -48,25 +79,40 @@ def make_run(run_id: int, center_hz: int, stations_hz: list[int], fs: int = 25_6
 def validate(run: dict) -> list[str]:
     """Return warnings; raise ValueError listing every hard error."""
     errs, warns = [], []
+    missing = [k for k in BASE if k not in run]
+    if missing:
+        raise ValueError(f"run.json missing {missing}")
+    v = run["format_version"]
+    if v not in (1, 2):
+        raise ValueError(f"unsupported format_version {v}")
+    if v == 2 and ("mode" not in run or "wire_encoding" not in run):
+        raise ValueError("format_version 2 requires mode and wire_encoding")
+    if encoding(run) not in ENCODINGS:
+        raise ValueError(f"unknown wire_encoding {encoding(run)!r}")
+    if mode(run) not in ("fm", "raw") or (mode(run) == "raw" and v != 2):
+        raise ValueError(f"mode {mode(run)!r} needs format_version 2 (raw) or is unknown")
+    ints = BASE if mode(run) == "raw" else REQUIRED[:7]
+    for k in ints:
+        if not isinstance(run.get(k), int) or isinstance(run.get(k), bool):
+            errs.append(f"{k} must be an integer")
+    if "receivers" in run:
+        rx_ids = [r.get("rx_id") for r in run["receivers"]]
+        if not rx_ids or len(set(rx_ids)) != len(rx_ids) or not all(
+                isinstance(r, int) and 0 <= r < 256 for r in rx_ids):
+            errs.append("receivers need unique integer rx_id in 0..255")
+    if errs:
+        raise ValueError("; ".join(errs))
+    if mode(run) == "raw":
+        return warns
     missing = [k for k in REQUIRED if k not in run]
     if missing:
         raise ValueError(f"run.json missing {missing}")
-    for k in REQUIRED[:7]:
-        if not isinstance(run[k], int) or isinstance(run[k], bool):
-            errs.append(f"{k} must be an integer")
-    if errs:
-        raise ValueError("; ".join(errs))
-    if run["format_version"] != 1:
-        errs.append(f"unsupported format_version {run['format_version']}")
     fs, m, os_ = run["input_sample_rate_hz"], run["num_bins"], run["oversampling_factor"]
     lo = run["center_frequency_hz"]
     if m <= 0 or fs % m:
         errs.append("input_sample_rate_hz must be divisible by num_bins")
     elif fs * os_ % m or run["output_sample_rate_hz"] != fs * os_ // m:
         errs.append(f"output_sample_rate_hz should be {fs * os_ / m:g}")
-    rx_ids = [r.get("rx_id") for r in run["receivers"]]
-    if not rx_ids or len(set(rx_ids)) != len(rx_ids) or not all(isinstance(r, int) and 0 <= r < 256 for r in rx_ids):
-        errs.append("receivers need unique integer rx_id in 0..255")
     ids = [c.get("channel_id") for c in run["selected_channels"]]
     if len(set(ids)) != len(ids):
         errs.append("duplicate channel_id")

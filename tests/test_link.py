@@ -4,6 +4,8 @@ import json
 import socket
 import threading
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -21,7 +23,7 @@ def test_header_is_24_bytes_and_aligned():
     h = Header(rx_id=1, channel_id=123, run_id=7, seq=0x01020304, first_sample_index=2**40 + 5,
                num_samples=4, sample_format=SampleFormat.CI12, flags=1)
     b = h.pack()
-    assert b[:4] == bytes([1, 2, 1, 1])
+    assert b[:4] == bytes([2, 2, 1, 1])
     assert int.from_bytes(b[4:6], "little") == 123
     assert int.from_bytes(b[6:8], "little") == 4
     assert int.from_bytes(b[8:12], "little") == 7
@@ -52,7 +54,8 @@ def test_roundtrip(fmt, lim):
 def test_malformed():
     dg = encode_packet(Header(0, 5, 7, 0, 0, 4), np.zeros((4, 2)))
     for bad, reason in [(dg[:10], "short"), (dg[:-1], "bad_length"),
-                        (bytes([2]) + dg[1:], "bad_version"), (dg[:1] + bytes([9]) + dg[2:], "bad_format")]:
+                        (bytes([1]) + dg[1:], "bad_version"), (dg[:1] + bytes([9]) + dg[2:], "bad_format"),
+                        (dg[:3] + bytes([2]) + dg[4:], "bad_flags"), (Header(0, 5, 7, 0, 0, 0).pack(), "bad_length")]:
         with pytest.raises(PacketError) as e:
             decode_packet(bad)
         assert e.value.reason == reason
@@ -62,6 +65,37 @@ def test_mtu_limits():
     assert max_samples(SampleFormat.CI16) == 362
     assert max_samples(SampleFormat.CI12) % 4 == 0
     assert 28 + HEADER_SIZE + 256 * 4 <= 1500
+
+
+# Test vector from docs/examples/packet.hex on oviyan/iq-streaming-and-capture:
+# third packet of run 7, RX 1, bin 5, from sample 512, pairs (1, -1) and (-2048, 2047).
+TEAM_PACKET_HEX = "0200010005000200070000000200000000020000000000000100ffff00f8ff07"
+
+
+def test_team_run_files_validate():
+    fm = {"format_version": 1, "run_id": 7, "center_frequency_hz": 98100000, "input_sample_rate_hz": 25600000,
+          "num_bins": 128, "oversampling_factor": 2, "output_sample_rate_hz": 400000,
+          "receivers": [{"rx_id": 0, "chain": "RX1", "role": "reference"},
+                        {"rx_id": 1, "chain": "RX2", "role": "surveillance"}],
+          "selected_channels": [{"channel_id": 5, "center_frequency_hz": 99100000},
+                                {"channel_id": 123, "center_frequency_hz": 97100000}]}
+    raw = {"format_version": 2, "run_id": 8, "mode": "raw", "center_frequency_hz": 1090000000,
+           "input_sample_rate_hz": 8000000, "wire_encoding": "ci12_packed_le"}
+    runcfg.validate(fm)
+    runcfg.validate({k: v for k, v in fm.items() if k != "receivers"})   # receivers optional (Jaymil's)
+    runcfg.validate(raw)
+    with pytest.raises(ValueError):
+        runcfg.validate({**raw, "format_version": 1})
+    with pytest.raises(ValueError):
+        runcfg.validate({k: v for k, v in raw.items() if k != "wire_encoding"})
+
+
+def test_team_packet_vector():
+    h, iq = decode_packet(bytes.fromhex(TEAM_PACKET_HEX))
+    assert (h.version, h.sample_format, h.rx_id, h.channel_id, h.run_id, h.seq, h.first_sample_index) == (
+        2, SampleFormat.CI16, 1, 5, 7, 2, 512)
+    assert iq.tolist() == [[1, -1], [-2048, 2047]]
+    assert encode_packet(h, iq).hex() == TEAM_PACKET_HEX
 
 
 # ---- I2 run.json ----
@@ -93,17 +127,17 @@ def test_off_grid_station():
 
 # ---- I1 SigMF ----
 
-@pytest.mark.parametrize("dt", ["ci16_le", "ci8"])
-def test_sigmf_gap_roundtrip(tmp_path, dt):
-    g = sigmf_io.global_meta(datatype=dt, sample_rate=400_000, run=RUN, rx_id=1, channel_id=5,
-                             sample_bits=12, device={"board": "test"}, recorder="test")
+def test_sigmf_gap_roundtrip(tmp_path):
+    g = sigmf_io.global_meta(sample_rate=400_000, run_id=7, rx_id=1, channel_id=5, source="test",
+                             adc_bits=12, hardware={"board": "test"}, recorder="test")
     a = np.arange(200, dtype=np.int16).reshape(100, 2) % 100
     with sigmf_io.Writer(tmp_path / "s", g, 99.1e6) as w:
         w.write(a[:40], 0)
         w.write(a[40:], 50)          # 10 samples lost
     meta = json.loads((tmp_path / "s.sigmf-meta").read_text())
     assert [(c["core:sample_start"], c["core:global_index"]) for c in meta["captures"]] == [(0, 0), (40, 50)]
-    assert meta["global"]["plutoch:run"]["run_id"] == 7
+    assert meta["global"]["pluto:run_id"] == 7 and meta["global"]["pluto:channel_id"] == 5
+    assert meta["global"]["core:extensions"][0]["name"] == "pluto" and meta["global"]["pluto:missing_samples"] == 10
     rec = sigmf_io.read(tmp_path / "s")
     assert rec.gaps == [(40, 10)] and len(rec.samples) == 110
     assert np.all(rec.samples[40:50] == 0)
@@ -144,9 +178,15 @@ def test_write_recordings(tmp_path):
     paths = synth.write_recordings(tmp_path, RUN, [synth.Station(99_100_000)], synth.default_receivers(RUN),
                                    seconds=0.01, wideband=False, channels=True)
     assert sorted(p.name for p in paths) == sorted(
-        f"run7_rx{r}_ch{c}.sigmf-meta" for r in (0, 1) for c in (5, 123))
+        f"rx{r}_ch{c:03d}.sigmf-meta" for r in (0, 1) for c in (5, 123))
     rec = sigmf_io.read(paths[0])
-    assert len(rec.samples) == 4000 and rec.meta["global"]["plutoch:device"]["board"] == "synthetic"
+    assert len(rec.samples) == 4000 and rec.meta["global"]["pluto:hardware"]["board"] == "synthetic"
+    assert rec.run == RUN and (tmp_path / "run.json").exists()
+    wb = synth.write_recordings(tmp_path / "w", RUN, [synth.Station(99_100_000)], synth.default_receivers(RUN),
+                                seconds=0.001, wideband=True, channels=False)
+    assert [p.relative_to(tmp_path) for p in wb] == [Path("w/wideband/rx0_ch000.sigmf-meta"),
+                                                     Path("w/wideband/rx1_ch000.sigmf-meta")]
+    assert sigmf_io.read(wb[0]).run["mode"] == "raw"
     assert np.abs(rec.samples).max() <= 2048
 
 
@@ -203,11 +243,14 @@ def test_team_handoff_over_udp(tmp_path, fmt):
     sock.close()
 
     assert result["lost_packets"] == 1 and result["malformed"] == {}
-    rec = sigmf_io.read(tmp_path / "run7_rx1_ch5")
+    rec = sigmf_io.read(tmp_path / "rx1_ch005")
+    assert rec.run["run_id"] == 7 and rec.meta["global"]["pluto:wire_version"] == 2
     assert rec.gaps == [(768, 256)]
     assert np.all(rec.samples[768:1024] == 0)
     want = np.concatenate([iq for _, h, iq, _ in sent if (h.rx_id, h.channel_id) == (1, 5)])
+    if fmt is SampleFormat.CI8:
+        want = want.astype(np.int32) * 16            # files are ci16 in ADC counts
     got = np.stack([rec.samples.real, rec.samples.imag], -1)
     keep = np.r_[0:768, 1024:len(want)]
     assert np.array_equal(got[keep], want[keep])
-    assert sigmf_io.read(tmp_path / "run7_rx0_ch5").gaps == []
+    assert sigmf_io.read(tmp_path / "rx0_ch005").gaps == []

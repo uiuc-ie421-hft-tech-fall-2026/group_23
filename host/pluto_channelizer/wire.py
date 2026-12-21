@@ -12,7 +12,7 @@ from enum import IntEnum
 
 import numpy as np
 
-VERSION = 1
+VERSION = 2   # same 24-byte layout as the v1 draft; 2 is what the team tools send (docs/interfaces.md)
 WIDEBAND = 0xFFFF  # channel_id of an unchannelized stream
 HEADER = struct.Struct("<BBBBHHIIQ")
 HEADER_SIZE = HEADER.size  # 24
@@ -136,6 +136,10 @@ def decode_packet(datagram: bytes) -> tuple[Header, np.ndarray]:
     version, fmt, rx, flags, ch, n, run, seq, idx = HEADER.unpack_from(datagram)
     if version != VERSION:
         raise PacketError("bad_version", str(version))
+    if flags & ~FLAG_UPSTREAM_LOSS:
+        raise PacketError("bad_flags", hex(flags))
+    if n == 0:
+        raise PacketError("bad_length", "num_samples must be positive")
     try:
         fmt = SampleFormat(fmt)
     except ValueError:

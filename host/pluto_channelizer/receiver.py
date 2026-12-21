@@ -24,7 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from . import runcfg, sigmf_io
-from .wire import DEFAULT_PORT, FLAG_UPSTREAM_LOSS, WIDEBAND, PacketError, SampleFormat, decode_packet
+from .wire import DEFAULT_PORT, FLAG_UPSTREAM_LOSS, VERSION, PacketError, SampleFormat, decode_packet
 
 SEQ_MOD = 1 << 32
 
@@ -83,9 +83,7 @@ class Receiver:
         self.bytes = 0
 
     def _rate(self, channel_id: int) -> float | None:
-        if not self.run:
-            return None
-        return self.run["input_sample_rate_hz" if channel_id == WIDEBAND else "output_sample_rate_hz"]
+        return runcfg.stream_rate(self.run, channel_id) if self.run else None
 
     def _writer(self, key, fmt: SampleFormat) -> sigmf_io.Writer | None:
         if self.outdir is None:
@@ -93,17 +91,18 @@ class Receiver:
         if key not in self.writers:
             run_id, rx, ch = key
             run = self.run if self.run and self.run["run_id"] == run_id else None
-            freq = None
-            if run:
-                freq = run["center_frequency_hz"] if ch == WIDEBAND else next(
-                    (c["center_frequency_hz"] for c in run["selected_channels"] if c["channel_id"] == ch), None)
+            # One recording directory per run (I1): the configured run goes in outdir itself.
+            d = self.outdir if run or not self.run else self.outdir / f"run{run_id}"
+            if run and not (d / "run.json").exists():
+                sigmf_io.write_run(d, run)
             g = sigmf_io.global_meta(
-                datatype="ci8" if fmt is SampleFormat.CI8 else "ci16_le",
-                sample_rate=self._rate(ch) or 0, run=run, rx_id=rx, channel_id=ch,
-                sample_bits=fmt.bits if fmt is not SampleFormat.CI16 else 16,
-                device={"source": "I3 stream"}, recorder=sigmf_io.recorder_id("pluto-recv"))
-            g["plutoch:run_id"] = run_id
-            self.writers[key] = sigmf_io.Writer(self.outdir / sigmf_io.stream_name(run_id, rx, ch), g, freq)
+                sample_rate=self._rate(ch) or 0, run_id=run_id, rx_id=rx, channel_id=ch, source="udp",
+                recorder=sigmf_io.recorder_id("pluto-recv"), adc_bits=12,
+                wire_encoding={SampleFormat.CI16: "ci16_le", SampleFormat.CI8: "ci8",
+                               SampleFormat.CI12: "ci12_packed_le"}[fmt],
+                wire_version=VERSION, wire_channel_id=ch)
+            freq = runcfg.stream_frequency(run, ch) if run else None
+            self.writers[key] = sigmf_io.Writer(d / sigmf_io.stream_name(rx, ch), g, freq)
         return self.writers[key]
 
     def feed(self, datagram: bytes, t_arrival: float | None = None) -> None:
@@ -143,10 +142,14 @@ class Receiver:
             elif len(st._lags) < self.MAX_LAGS:
                 st._lags.append(t_arrival - st._t_first - (st.next_index - st._idx_first) / rate)
         if (w := self._writer(key, h.sample_format)) is not None:
-            w.write(iq, h.first_sample_index)
+            # ci8 carries the top 8 of 12 bits; files are ci16 in ADC counts (I1), so x16.
+            w.write(iq.astype(np.int32) * 16 if h.sample_format is SampleFormat.CI8 else iq, h.first_sample_index)
 
     def close(self) -> None:
-        for w in self.writers.values():
+        for (_, rx, ch), w in self.writers.items():
+            s = self.streams.get((w.meta["global"]["pluto:run_id"], rx, ch))
+            if s is not None:
+                w.meta["global"]["pluto:upstream_loss_flags"] = s.upstream_loss_flags
             w.close()
 
     def report(self) -> dict:
