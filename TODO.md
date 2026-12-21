@@ -30,6 +30,10 @@ with no drops and low latency. Needs no PL changes.
 - [x] A1. Synthetic IQ generator that writes SigMF (I1): tones and FM-modulated channels at chosen offsets; shared test input for B and C
 - [x] A2. Host receiver for the I3 stream with drop/latency counters, tested against a fake UDP sender on the host
 - [ ] A3. Host-side tuning with the fake sender over a real NIC (NIC rings, coalescing, CPU isolation, busy-poll); log in `docs/tuning.md`
+  - [x] Compare receiver warm-up, CPU placement, packet size and socket buffers on hft02 loopback
+  - [x] Measure trace allocation with and without SigMF recording and log the 18 trials in `docs/tuning.md`
+  - [x] Preallocate bounded TX/RX timestamp storage and test trace coverage, gaps and saved IQ
+  - [ ] Repeat the five-second recording test on hft02 with dynamic sizing, then check longer runs
 - [x] A4. Capture tool (pyadi-iio → SigMF) with an overflow counter, written now against the pyadi-iio API
 - [x] A5. Research Pluto+ firmware for the 7020 and the `iiod` data path; list candidate board-side knobs
 - [x] A6. **board** Get the Pluto+ on the network; record firmware version and confirm it reports a Zynq-7020

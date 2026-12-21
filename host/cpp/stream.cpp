@@ -23,19 +23,59 @@ using Seconds = std::chrono::duration<double>;
 using Key = std::pair<Byte, uint16_t>;
 using Paths = std::map<Key, std::string>;
 using Fault = std::tuple<std::string, Byte, uint16_t, uint32_t>;
-using Trace = std::vector<std::tuple<Byte, uint16_t, uint64_t, int64_t>>;
 
 void check_interrupt() {
     py::gil_scoped_acquire lock;
     if (PyErr_CheckSignals() < 0) throw py::error_already_set();
 }
 
-void stamp(Trace &trace, const Header &h, Clock::time_point now, unsigned stride) {
-    if (stride && h.sequence % stride == 0) {
-        auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch());
-        trace.emplace_back(h.rx, h.channel, h.first, ns.count());
-    }
+// Timestamps also become Python tuples after the run. Bound each side independently.
+constexpr size_t trace_limit = 1u << 20;
+
+size_t trace_slots(uint64_t samples, size_t block, size_t streams, unsigned stride) {
+    if (!stride || !samples || !block || !streams) return 0;
+    // Sequence zero is timed on each stream and again after each uint32_t wrap.
+    // Round up without adding to a potentially full-width sample count.
+    const uint64_t packets = 1 + (samples - 1) / block;
+    constexpr uint64_t cycle = uint64_t{1} << 32;
+    const uint64_t tail = packets % cycle;
+    const uint64_t per_stream = (packets / cycle) * (1 + (cycle - 1) / stride)
+                              + (tail ? 1 + (tail - 1) / stride : 0);
+    if (per_stream > trace_limit / streams)
+        throw std::invalid_argument("trace exceeds 1048576 timestamps per side, "
+                                    "increase --trace-stride or shorten the trial");
+    return size_t(per_stream) * streams;
 }
+
+struct Trace {
+    std::vector<std::tuple<Byte, uint16_t, uint64_t, int64_t>> stamps;
+    const size_t reserved;
+    const unsigned stride;
+    uint64_t omitted = 0;
+
+    Trace(uint64_t samples, size_t block, size_t streams, unsigned stride)
+        : reserved(trace_slots(samples, block, streams, stride)), stride(stride) {
+        stamps.reserve(reserved);
+    }
+
+    void stamp(const Header &h, Clock::time_point now) {
+        if (!stride || h.sequence % stride) return;
+        // An open-ended stream, duplicates or smaller packets can exceed the estimate.
+        // Keep receiving IQ even when the timestamp budget has been exhausted.
+        if (stamps.size() == trace_limit) {
+            ++omitted;
+            return;
+        }
+        auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch());
+        stamps.emplace_back(h.rx, h.channel, h.first, ns.count());
+    }
+
+    void report(py::dict &result) const {
+        result["trace"] = stamps;
+        result["trace_reserved"] = reserved;
+        result["trace_omitted"] = omitted;
+    }
+};
 
 void pace(Clock::time_point start, double seconds) {
     auto target = start + std::chrono::duration_cast<Clock::duration>(Seconds(seconds));
@@ -70,7 +110,7 @@ py::dict send_streams(int fd, uint32_t run, const Paths &paths, const std::strin
         }
     }
 
-    Trace trace;
+    Trace trace(samples, block, paths.size(), trace_stride);
     uint64_t packets = 0, payload = 0;
     double elapsed;
     {
@@ -84,7 +124,7 @@ py::dict send_streams(int fd, uint32_t run, const Paths &paths, const std::strin
         auto start = Clock::now();
         auto transmit = [&](const std::vector<Byte> &data, size_t size) {
             if (mbps > 0) pace(start, payload * 8.0 / (mbps * 1e6));
-            stamp(trace, Header::read(data.data()), Clock::now(), trace_stride);
+            trace.stamp(Header::read(data.data()), Clock::now());
             ssize_t n;
             do {
                 n = ::send(fd, data.data(), size, 0);
@@ -136,7 +176,7 @@ py::dict send_streams(int fd, uint32_t run, const Paths &paths, const std::strin
     result["packets"] = packets;
     result["payload_bytes"] = payload;
     result["seconds"] = elapsed;
-    result["trace"] = trace;
+    trace.report(result);
     return result;
 }
 
@@ -237,12 +277,13 @@ struct Receiver {
 
 py::dict receive(int fd, uint32_t run, const Paths &paths, const std::string &format,
                  int initial_ms, int idle_ms, uint64_t expected, unsigned trace_stride,
-                 bool drain, Byte version) {
+                 bool drain, Byte version, size_t block) {
     check_version(version);
     const auto fmt = encoding(format);
     const int bytes = fmt.bytes;
     if (paths.empty() || initial_ms < 1 || idle_ms < 1)
         throw std::invalid_argument("streams and finite positive timeouts required");
+    Trace trace(expected, block, paths.size(), trace_stride);
     std::map<Key, Receiver> streams;
     for (const auto &[key, path] : paths) {
         auto &stream = streams[key];
@@ -255,7 +296,6 @@ py::dict receive(int fd, uint32_t run, const Paths &paths, const std::string &fo
     uint64_t malformed = 0, foreign = 0, datagrams = 0;
     uint64_t format_mismatches = 0, version_mismatches = 0;
     Clock::time_point first, last;
-    Trace trace;
     {
         py::gil_scoped_release unlock;
         // One extra byte detects an oversized datagram even if recv truncates it.
@@ -320,7 +360,7 @@ py::dict receive(int fd, uint32_t run, const Paths &paths, const std::string &fo
             if (!datagrams++) first = now;
             last = now;
             deadline = now + std::chrono::milliseconds(idle_ms);
-            stamp(trace, h, now, trace_stride);
+            trace.stamp(h, now);
             it->second.accept(h, data.data() + header_size, bytes);
         }
         for (auto &[key, stream] : streams) {
@@ -338,7 +378,7 @@ py::dict receive(int fd, uint32_t run, const Paths &paths, const std::string &fo
     results["foreign"] = foreign;
     results["datagrams"] = datagrams;
     results["seconds"] = Seconds(last - first).count();
-    results["trace"] = trace;
+    trace.report(results);
     return results;
 }
 
@@ -360,10 +400,13 @@ py::bytes transcode(py::bytes input, const std::string &format, bool unpack) {
 PYBIND11_MODULE(_stream, module) {
     module.attr("WIRE_VERSION") = pluto::wire_version;
     module.attr("HEADER_SIZE") = pluto::header_size;
+    module.def("trace_slots", &pluto::trace_slots);
     module.def("max_samples", [](const std::string &format, size_t mtu) {
         return pluto::max_samples(pluto::encoding(format), mtu);
     });
     module.def("send", &pluto::send_streams);
-    module.def("receive", &pluto::receive);
+    module.def("receive", &pluto::receive, py::arg("fd"), py::arg("run"), py::arg("paths"),
+               py::arg("format"), py::arg("initial_ms"), py::arg("idle_ms"), py::arg("expected"),
+               py::arg("trace_stride"), py::arg("drain"), py::arg("version"), py::arg("block") = 0);
     module.def("transcode", &pluto::transcode);
 }

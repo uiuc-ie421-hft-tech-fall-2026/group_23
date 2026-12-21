@@ -116,11 +116,13 @@ def listen(address, port, buffer_bytes=None):
 
 
 def receive(sock, run, receivers, directory=None, expected=0, initial_ms=10000,
-            idle_ms=500, stride=0, strategy="drain", wire_version=WIRE_VERSION):
+            idle_ms=500, stride=0, strategy="drain", wire_version=WIRE_VERSION, *, block=0):
+    """Use block only to size the timing trace. Zero means unknown packet size."""
     paths = data_paths(run, receivers, directory)
     start = time.thread_time()
     result = _stream.receive(sock.fileno(), run.id, wire_paths(run, paths), run.encoding,
-                             initial_ms, idle_ms, expected, stride, strategy == "drain", wire_version)
+                             initial_ms, idle_ms, expected, stride, strategy == "drain", wire_version,
+                             block)
     result["cpu_s"] = time.thread_time() - start
     result["wire_version"] = wire_version
     result["wire_encoding"] = run.encoding

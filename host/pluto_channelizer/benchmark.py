@@ -50,6 +50,8 @@ def loopback(run, receivers, samples, block, mbps, buffer_bytes=None, stride=32,
     if run.encoding == "ci12_packed_le":
         # Synthetic load only. Real replays must never silently trim or pad data.
         samples += -samples % 4
+    # Reject oversized trials before opening sockets or starting a waiting receiver.
+    _stream.trace_slots(samples, block, receivers * len(run.channels), stride)
     if warmup_ms is not None and warmup_ms < 0:
         raise ValueError("warmup must be nonnegative")
     if directory is not None and warmup_ms is None:
@@ -69,7 +71,7 @@ def loopback(run, receivers, samples, block, mbps, buffer_bytes=None, stride=32,
         # Start the worker before pinning the sender so it inherits the original mask.
         future = worker.submit(_receiver, rx_cpu, sink, run, receivers, directory, expected=samples,
                                initial_ms=2000 + (warmup_ms or 0), idle_ms=idle,
-                               stride=stride, strategy=strategy)
+                               stride=stride, strategy=strategy, block=block)
         with affinity(tx_cpu):
             if probe:
                 _wait_for_probe(sink, future)
@@ -77,6 +79,8 @@ def loopback(run, receivers, samples, block, mbps, buffer_bytes=None, stride=32,
                     time.sleep(warmup_ms / 1000)
             tx = transmit(source, run, data_paths(run, receivers), samples, block, mbps, stride=stride)
         rx = future.result()
+    if tx["trace_omitted"] or rx["trace_omitted"]:
+        raise RuntimeError("incomplete latency trace, increase --trace-stride")
     if probe and not rx["foreign"]:
         raise RuntimeError("receiver did not identify the loopback probe")
     verification = dict(verified_iq=None, recorded_bytes=None,
@@ -107,7 +111,8 @@ def loopback(run, receivers, samples, block, mbps, buffer_bytes=None, stride=32,
         reordered=sum(s["reordered"] for s in stats),
         invalid=rx["malformed"] + rx["foreign"] - int(probe) + sum(s["invalid"] for s in stats),
         tx_cpu_pct=100 * tx["cpu_s"] / duration, rx_cpu_pct=100 * rx["cpu_s"] / duration,
-        latency_count=len(latency), first_us=first_us,
+        trace_stride=stride, tx_trace_reserved=tx["trace_reserved"],
+        rx_trace_reserved=rx["trace_reserved"], latency_count=len(latency), first_us=first_us,
         p50_us=float(np.median(latency)) if latency else None,
         p99_us=float(np.percentile(latency, 99)) if latency else None,
     )
@@ -155,6 +160,12 @@ def _sweep(a, rates):
                 yield *case, warmup, cpus
 
 
+def _workload(target, fixed_msps, count, fmt, seconds):
+    mbps = target * 8 * WIDTH[fmt] * count if fixed_msps else target
+    rate = max(1, round(mbps * 1e6 / (8 * WIDTH[fmt] * count)))
+    return mbps, rate, max(1, round(rate * seconds))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("output", type=Path, help="new benchmark directory")
@@ -167,7 +178,8 @@ def main():
     p.add_argument("--seconds", type=float, default=1)
     p.add_argument("--repeat", type=int, default=1)
     p.add_argument("--buffer-bytes", type=int)
-    p.add_argument("--trace-stride", type=int, default=32, help="time every Nth packet per stream")
+    p.add_argument("--trace-stride", type=int, default=32,
+                   help="time every Nth packet per stream (up to 1,048,576 timestamps per side)")
     p.add_argument("--strategies", choices=("poll", "drain"), nargs="+", default=["drain"])
     p.add_argument("--warmup-ms", type=int, nargs="+",
                    help="pause after receiver probe, once per trial (record default 50 ms)")
@@ -214,6 +226,15 @@ def main():
         limit = _stream.max_samples(fmt, 1500)
         if any(b > limit for b in a.blocks):
             p.error(f"MTU 1500 allows up to {limit} IQ pairs per packet for {fmt}")
+        # Check the largest trace in each case before creating a partial sweep.
+        for count in a.receivers:
+            try:
+                _, _, samples = _workload(max(rates), bool(a.msps), count, fmt, a.seconds)
+                _stream.trace_slots(samples, min(a.blocks), count, a.trace_stride)
+            except ValueError as exc:
+                p.error(str(exc))
+            except (TypeError, OverflowError):
+                p.error("sample count is too large, shorten the trial or reduce the rate")
     if a.output.exists():
         p.error("choose a new output directory")
     a.output.mkdir(parents=True)
@@ -229,11 +250,9 @@ def main():
     with (a.output / "results.csv").open("w", newline="") as file:
         for index, case in enumerate(_sweep(a, rates), start=1):
             count, block, target, fmt, strategy, warmup, (tx_cpu, rx_cpu) = case
-            mbps = target * 8 * WIDTH[fmt] * count if a.msps else target
-            rate = max(1, round(mbps * 1e6 / (8 * WIDTH[fmt] * count)))
+            mbps, rate, samples = _workload(target, bool(a.msps), count, fmt, a.seconds)
             run = raw_run(index, 1_090_000_000, rate, fmt)
-            args = (a.output, a.record, a.keep_recordings, run, count,
-                    max(1, round(rate * a.seconds)), block, mbps, a.buffer_bytes)
+            args = (a.output, a.record, a.keep_recordings, run, count, samples, block, mbps, a.buffer_bytes)
             options = dict(strategy=strategy, warmup_ms=warmup, tx_cpu=tx_cpu, rx_cpu=rx_cpu,
                            stride=a.trace_stride)
             if a.fresh_process:

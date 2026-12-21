@@ -108,7 +108,8 @@ def write_report(rows, output, environment, fixed_samples):
         "# Synthetic UDP loopback",
         "",
         f"{len(rows)} trials · {options['seconds']:g} s target per trial · "
-        f"{'SigMF recording' if record else 'discard'} · Python {environment['python']}",
+        f"{'SigMF recording' if record else 'discard'} · trace stride {environment['trace_stride']} "
+        f"· Python {environment['python']}",
         "",
         "Rates count IQ payload only. Rates, receiver CPU and per-trial p99 are medians. "
         "Loss and verification counts are totals. A complete trial has no missing pairs "

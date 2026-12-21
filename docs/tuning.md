@@ -45,7 +45,7 @@ pluto-bench captures/large-buffer --msps 6 8 --encodings ci16_le ci12_packed_le 
   timing. A target sets the sample count.
   If sending stalls, the run can last longer. Rates use the longer of the
   send interval and the first-to-last receive interval.
-* Every 32nd sequence per stream is timed just before send and just after
+* By default every 32nd sequence per stream is timed just before send and just after
   receive using one host clock. p50 and p99 include host scheduling and
   queuing for delivered packets only. A sample index tells us relative
   signal time. It cannot measure one-way latency across machines by itself.
@@ -200,8 +200,7 @@ the original sample indices, including any packet that crosses 20 ms.
 
 ### One-second recording check
 
-**Keep automatic CPU placement as the baseline for the next recording
-test.** With the same probe and 50 ms pause, both automatic and pinned
+With the same probe and 50 ms pause, both automatic and pinned
 placement delivered all expected samples in [four one-second trials](results/2026-12-21-linux-recording.csv).
 Each trial started in a fresh process. The order was automatic, pinned,
 pinned, automatic. The pinned trials used CPU 1 for TX and CPU 2 for RX.
@@ -223,6 +222,78 @@ At 600 Mb/s, packed input is 75 MB/s and the two `ci16_le` files together
 need 100 MB/s. Short writes can finish in the OS page cache. Longer
 recordings and a separate two-host NIC test are still needed to evaluate
 sustained storage and physical network performance.
+
+### Five-second timestamp allocation experiment on hft02
+
+**Reserving timestamp storage on both sides produced six complete runs
+out of six.** With the same timing coverage and growing vectors, all six
+runs lost packets. The hypothesis was that expanding a C++ vector and
+copying earlier timestamps during streaming could stall either packet loop.
+
+| Mode | Timestamp storage | Stride | Complete | Lost packets | Missing IQ pairs | Verified IQ pairs |
+|---|---|---:|---:|---:|---:|---:|
+| Discard | Grow as needed | 1 | 0/3 | 591 | 283,680 | — |
+| Discard | Reserve up front | 1 | 3/3 | 0 | 0 | — |
+| Discard | Grow as needed | 32 | 3/3 | 0 | 0 | — |
+| Record | Grow as needed | 1 | 0/3 | 529 | 253,920 | 374,746,080 |
+| Record | Reserve up front | 1 | 3/3 | 0 | 0 | 375,000,000 |
+| Record | Grow as needed | 32 | 2/3 | 23 | 11,040 | 374,988,960 |
+
+The [18 trials in execution order](results/2026-12-21-linux-trace.csv)
+used a temporary build of `4ce3fd5`. In each mode, three rounds rotated
+the starting condition. Each trial ran in a fresh process at `nice -n 10`
+with TX on CPU 1, RX on CPU 2, a 50 ms pause after the probe, `poll`,
+and the default socket buffer. The sender generated 62,500,000 packed
+12-bit IQ pairs for each receiver at 12.5 MSPS, with up to 480 pairs
+per packet (600 Mb/s combined).
+The reserved variant called `trace.reserve(260418)` before both loops.
+Rates in the CSV are rounded to two decimal places. Blank recording fields
+mean the trial discarded payloads.
+
+All recorded losses occurred after the first 20 ms. No invalid packets
+were observed. Stride 32 reported 8,140 matched timestamps even in the
+trial that lost 23 packets. Always check sequence and sample counters
+for loss. This comparison changed both vectors together and did not time
+individual allocations. It cannot identify which side stalled or establish
+a lossless rate on other hosts, the physical NIC or the radio.
+
+### Repeat with dynamic trace sizing
+
+The benchmark now reserves timestamps for **both** full and sampled
+tracing. For each stream, round the pair count up to whole packets, then
+round the packet count up to a whole number of stride intervals. Sequence
+zero counts, including after each 32-bit wrap. Multiply by the number of
+streams. For the experiment above, each stream ends in a 160-pair packet.
+The total is 260,418 slots per side at stride 1 or 8,140 at stride 32.
+`results.csv` reports `tx_trace_reserved`, `rx_trace_reserved` and the
+actual number of matched timestamps in `latency_count`.
+
+Each side has a budget of 1,048,576 timestamps. Larger benchmark sweeps
+fail before creating output so the user can increase `--trace-stride`
+or shorten the trial. Python also needs memory for converted tuples and
+latency calculations. The lower-level receiver skips reservation if the
+packet size or length is unknown. It continues counting and recording IQ
+after the budget fills and reports skipped timestamps as `trace_omitted`.
+The benchmark rejects incomplete timing traces.
+
+Rebuild the native extension after pulling. With CPUs 1 and 2 available,
+run the following on hft02 when lightly loaded.
+
+```sh
+nice -n 10 pluto-bench captures/trace-record-5s --record --msps 12.5 \
+  --encodings ci12_packed_le --receivers 2 --blocks 480 --strategies poll \
+  --warmup-ms 50 --tx-cpu 1 --rx-cpu 2 --seconds 5 --repeat 3 \
+  --fresh-process --trace-stride 1 --no-plot
+cat captures/trace-record-5s/results.csv
+```
+
+Check each row for 260,418 reserved slots per side, 260,418 matched
+timestamps, 125,000,000 verified pairs and zero missing, invalid,
+duplicate or reordered packets. Each trial writes up to 500 MB temporarily.
+If all three pass, repeat with a fresh output path and `--seconds 15`.
+Expect 781,250 slots on each side, 375,000,000 verified pairs and up to
+1.5 GB of temporary recording per trial. These runs exercise the new
+implementation separately from the fixed reservation experiment above.
 
 ## Results · 2026-12-20
 

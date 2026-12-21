@@ -14,7 +14,7 @@ pytest.importorskip("pluto_channelizer._stream", reason="build host/cpp for loop
 from pluto_channelizer import benchmark as bench
 from pluto_channelizer.bench_recording import verify_recording
 from pluto_channelizer.bench_report import summarize
-from pluto_channelizer.config import WIDTH, raw_run
+from pluto_channelizer.config import WIDTH, Run, raw_run
 from pluto_channelizer.sigmf_io import stem
 from pluto_channelizer.stream import affinity, check_cpu, data_paths, listen, receive, transmit
 
@@ -31,8 +31,85 @@ def test_recording_with_short_tail(tmp_path, encoding, receivers):
     assert row["recorded_bytes"] == expected * 4
     assert row["warmup_ms"] == 50
     assert row["latency_count"] == 3 * receivers
+    assert row["tx_trace_reserved"] == row["rx_trace_reserved"] == row["latency_count"]
     assert row["first_us"] > 0
     assert row["invalid"] == row["startup_lost_samples"] == row["later_lost_samples"] == 0
+
+
+@pytest.mark.parametrize("stride,slots", [(1, 260418), (32, 8140), (0, 0)])
+def test_hft02_trace_budget(stride, slots):
+    assert bench._stream.trace_slots(62_500_000, 480, 2, stride) == slots
+
+
+@pytest.mark.parametrize("stride,offsets", [(0, []), (1, [0, 128, 256]), (2, [0, 256]), (32, [0])])
+def test_trace_per_stream_with_tail_and_loss(tmp_path, stride, offsets):
+    run = raw_run(3, 100_000_000, 10_000, "ci12_packed_le")
+    with listen("127.0.0.1", 0) as sink, socket.socket(type=socket.SOCK_DGRAM) as src:
+        src.connect(sink.getsockname())
+        tx = transmit(src, run, data_paths(run, 2), 260, 128, 0, stride=stride,
+                      fault=("drop", 1, 0, 0))
+        rx = receive(sink, run, 2, tmp_path, expected=260, idle_ms=10, stride=stride, block=128)
+    expected = [(r, off) for off in offsets for r in (0, 1) if (r, off) != (1, 0)]
+    for side in (tx, rx):
+        assert side["trace_reserved"] == 2 * len(offsets)
+        assert side["trace_omitted"] == 0
+        assert [(r, off) for r, _, off, _ in side["trace"]] == expected
+    assert tx["packets"] == rx["datagrams"] == 5
+    assert rx["streams"]["rx1_ch000"]["missing_packets"] == 1
+    assert verify_recording(tmp_path, run, 2, 260, 128, rx["streams"])["verified_iq"] == 392
+
+
+@pytest.mark.parametrize("expected,block,reserved", [(0, 128, 0), (260, 0, 0), (260, 512, 1)])
+def test_unknown_or_inexact_receiver_hint(expected, block, reserved):
+    run = raw_run(4, 100_000_000, 10_000)
+    with listen("127.0.0.1", 0) as sink, socket.socket(type=socket.SOCK_DGRAM) as src:
+        src.connect(sink.getsockname())
+        transmit(src, run, data_paths(run, 1), 260, 128, 0)
+        rx = receive(sink, run, 1, expected=expected, idle_ms=10, stride=1, block=block)
+    assert rx["trace_reserved"] == reserved
+    assert rx["trace_omitted"] == 0
+    assert [entry[2] for entry in rx["trace"]] == [0, 128, 256]
+    assert rx["samples"] == 260
+
+
+def test_trace_budget_one_wrap_and_overflow():
+    slots = bench._stream.trace_slots
+    assert slots(2**32 + 1, 1, 2, 2**32 - 1) == 6
+    assert slots(2**64 - 1, 1, 2, 0) == 0
+    assert slots(2**19, 1, 2, 1) == 2**20
+    for samples in (2**19 + 1, 2**64 - 1):
+        with pytest.raises(ValueError, match="trace-stride"):
+            slots(samples, 1, 2, 1)
+
+
+def test_multiple_channels_reserve_per_receiver_and_channel(tmp_path):
+    run = Run.load(Path(__file__).parents[1] / "docs/examples/fm/run.json")
+    row = bench.loopback(run, 2, 260, 128, 1, stride=2, directory=tmp_path)
+    # Two receivers, two bins each, timing sequence numbers zero and two.
+    assert row["tx_trace_reserved"] == row["rx_trace_reserved"] == row["latency_count"] == 8
+    assert row["verified_iq"] == 4 * 260
+    assert row["lost_packets"] == row["invalid"] == 0
+
+
+@pytest.mark.parametrize("side", ["transmit", "receive"])
+def test_incomplete_timing_is_not_published(monkeypatch, side):
+    original = getattr(bench, side)
+    def truncated(*args, **kwargs):
+        return dict(original(*args, **kwargs), trace_omitted=1)
+    monkeypatch.setattr(bench, side, truncated)
+    with pytest.raises(RuntimeError, match="incomplete latency trace"):
+        bench.loopback(raw_run(1, 100, 1000), 1, 32, 16, 1, stride=1)
+
+
+def test_oversize_sweep_rejected_before_output(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "oversize"
+    monkeypatch.setattr(sys, "argv", ["pluto-bench", str(out), "--msps", "0.01", "12.5",
+                        "--seconds", "30", "--blocks", "480", "--encodings", "ci12_packed_le",
+                        "--trace-stride", "1"])
+    with pytest.raises(SystemExit) as exc:
+        bench.main()
+    assert exc.value.code == 2 and not out.exists()
+    assert "increase --trace-stride" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("seq,early,late", [(0, 128, 0), (1, 72, 56), (2, 0, 128), (3, 0, 16)])
@@ -107,11 +184,14 @@ def test_fresh_recording_cli(tmp_path):
         assert len(list(root.glob("*.sigmf-data"))) == 2
         assert json.loads((root / "stats.json").read_text())["verified_iq"] == 1000
         assert row["latency_count"] == "4"
+        assert row["trace_stride"] == "1"
+        assert row["tx_trace_reserved"] == row["rx_trace_reserved"] == "4"
     summary = list(csv.DictReader((out / "summary.csv").open()))
     assert len(summary) == 2
     assert all(r["verified_iq"] == "2000" and r["complete"] == "2" for r in summary)
     report = (out / "report.md").read_text()
     assert "First 20 ms" in report and "--fresh-process" in report
+    assert "trace stride 1" in report
     assert not (out / "loopback.png").exists()
 
 
