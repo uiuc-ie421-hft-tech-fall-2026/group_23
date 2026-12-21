@@ -36,8 +36,8 @@ something to match:
 
 ```sh
 uv run pluto-synth --out captures/synth --seconds 0.6 --echo-delay-us 80 --echo-doppler-hz -150
-uv run --extra plot pluto-caf captures/synth/run1_rx0_ch5.sigmf-meta \
-    captures/synth/run1_rx1_ch5.sigmf-meta --plot caf.png
+uv run --extra plot pluto-caf captures/synth/rx0_ch005.sigmf-meta \
+    captures/synth/rx1_ch005.sigmf-meta --plot caf.png
 ```
 
 This recovers the planted target at 24.0 km, −150 Hz, about 57 dB above
