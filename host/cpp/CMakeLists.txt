@@ -8,3 +8,6 @@ pybind11_add_module(_stream stream.cpp)
 target_compile_features(_stream PRIVATE cxx_std_17)
 target_compile_options(_stream PRIVATE -Wall -Wextra -Wpedantic)
 set_target_properties(_stream PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../pluto_channelizer")
+
+find_package(Threads REQUIRED)
+target_link_libraries(_stream PRIVATE Threads::Threads)

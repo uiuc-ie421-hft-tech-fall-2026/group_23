@@ -101,6 +101,13 @@ Open `captures/record-check/report.md` for the comparison and graphs
 (with the plot extra). See [recording benchmarks](docs/tuning.md#recording-benchmarks)
 for CPU placement, file retention and the timing definitions.
 
+Both `pluto-bench --record` and `pluto-receive --output DIR` default to
+synchronous recording. Add `--writer async` for buffered writes on a
+dedicated thread. Use `pluto-bench --record --writer both --repeat 2`
+with your usual output path and rate options for a paired comparison.
+See the [15-second comparison](docs/tuning.md#compare-synchronous-and-asynchronous-recording)
+for the hft02 script, memory limits and metrics.
+
 The [I3 sender and receiver](docs/interfaces.md#i3--udp-payload) use a
 24-byte header on UDP port 50000. Rebuild the C++ module after updating.
 Both tools default to wire version 2. To exchange packets with

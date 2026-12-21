@@ -23,7 +23,8 @@ import numpy as np
 from .bench_recording import STARTUP_MS, verify_recording
 from .bench_report import write_report
 from .config import WIDTH, raw_run, recording
-from .stream import WIRE_VERSION, _stream, affinity, check_cpu, data_paths, listen, receive, transmit
+from .stream import (WIRE_VERSION, _stream, affinity, check_cpu, check_writer, data_paths,
+                     listen, receive, transmit, writer_mask, writer_options)
 
 
 def _receiver(cpu, *args, **kwargs):
@@ -44,9 +45,27 @@ def _wait_for_probe(sink, future):
         time.sleep(.0001)
 
 
+def _socket_drops(sock):
+    """Read only this trial's Linux UDP counter after the timed loops."""
+    if sys.platform == "linux":
+        try:
+            inode = str(os.fstat(sock.fileno()).st_ino)
+            with open("/proc/self/net/udp") as table:
+                for line in table:
+                    fields = line.split()
+                    if len(fields) >= 13 and fields[9] == inode:
+                        return int(fields[-1])
+        except (OSError, ValueError):
+            pass
+    return None
+
+
 def loopback(run, receivers, samples, block, mbps, buffer_bytes=None, stride=32, strategy="drain",
-             *, warmup_ms=None, tx_cpu=None, rx_cpu=None, directory=None):
+             *, warmup_ms=None, tx_cpu=None, rx_cpu=None, directory=None,
+             writer="sync", ring_mib=None, writer_cpu=None):
     """One synthetic trial. A directory enables recording and must already exist."""
+    check_writer(writer, directory is not None, ring_mib, writer_cpu)
+    mask = writer_mask(writer, writer_cpu, rx_cpu)
     if run.encoding == "ci12_packed_le":
         # Synthetic load only. Real replays must never silently trim or pad data.
         samples += -samples % 4
@@ -71,7 +90,8 @@ def loopback(run, receivers, samples, block, mbps, buffer_bytes=None, stride=32,
         # Start the worker before pinning the sender so it inherits the original mask.
         future = worker.submit(_receiver, rx_cpu, sink, run, receivers, directory, expected=samples,
                                initial_ms=2000 + (warmup_ms or 0), idle_ms=idle,
-                               stride=stride, strategy=strategy, block=block)
+                               stride=stride, strategy=strategy, block=block,
+                               writer=writer, ring_mib=ring_mib, writer_cpus=mask)
         with affinity(tx_cpu):
             if probe:
                 _wait_for_probe(sink, future)
@@ -79,6 +99,7 @@ def loopback(run, receivers, samples, block, mbps, buffer_bytes=None, stride=32,
                     time.sleep(warmup_ms / 1000)
             tx = transmit(source, run, data_paths(run, receivers), samples, block, mbps, stride=stride)
         rx = future.result()
+        socket_drops = _socket_drops(sink)
     if tx["trace_omitted"] or rx["trace_omitted"]:
         raise RuntimeError("incomplete latency trace, increase --trace-stride")
     if probe and not rx["foreign"]:
@@ -97,6 +118,10 @@ def loopback(run, receivers, samples, block, mbps, buffer_bytes=None, stride=32,
     return dict(
         run_id=run.id, wire_version=WIRE_VERSION, encoding=run.encoding, receivers=receivers,
         mode="record" if directory is not None else "discard", warmup_ms=warmup_ms,
+        writer=rx["writer"], writer_cpu=writer_cpu, writer_cpu_pct=100 * rx["writer_cpu_s"] / duration,
+        ring_bytes_per_stream=rx["ring_bytes_per_stream"], ring_peak_bytes=rx["ring_peak_bytes"],
+        socket_drops=socket_drops, max_rx_pause_ms=rx["max_rx_pause_ms"],
+        write_calls=rx["write_calls"], write_stalls=rx["write_stalls"], max_write_ms=rx["max_write_ms"],
         tx_cpu=tx_cpu, rx_cpu=rx_cpu, startup_ms=STARTUP_MS if directory is not None else None,
         **verification, packet_samples=block, samples_per_rx=samples, strategy=strategy,
         buffer_bytes=rx["buffer_bytes"], target_mbps=mbps, seconds=duration,
@@ -149,15 +174,16 @@ def _trial(output, record, keep, run, *args, **kwargs):
 
 
 def _sweep(a, rates):
-    placements = [(a.tx_cpu, a.rx_cpu)]
+    placements = [(a.tx_cpu, a.rx_cpu, a.writer_cpu)]
     if a.compare_auto:
-        placements.insert(0, (None, None))
-    variants = list(itertools.product(a.warmup_ms, placements))
+        placements.insert(0, (None, None, None))
+    modes = ("sync", "async") if a.writer == "both" else (a.writer,)
+    variants = list(itertools.product(a.warmup_ms, placements, modes))
     for repeat in range(a.repeat):
         for case in itertools.product(a.receivers, a.blocks, rates, a.encodings, a.strategies):
             # Alternate order so a single variant doesn't always go first.
-            for warmup, cpus in (reversed(variants) if repeat % 2 else variants):
-                yield *case, warmup, cpus
+            for variant in (reversed(variants) if repeat % 2 else variants):
+                yield *case, *variant
 
 
 def _workload(target, fixed_msps, count, fmt, seconds):
@@ -186,6 +212,7 @@ def main():
     p.add_argument("--tx-cpu", type=int, help="Linux sender CPU number")
     p.add_argument("--rx-cpu", type=int, help="Linux receiver CPU number")
     p.add_argument("--compare-auto", action="store_true", help="also test without pinning")
+    writer_options(p, compare=True)
     p.add_argument("--record", action="store_true", help="write and verify SigMF on each trial")
     p.add_argument("--keep-recordings", action="store_true", help="retain verified files with --record")
     p.add_argument("--fresh-process", action="store_true", help="start a new Python process per trial")
@@ -204,6 +231,7 @@ def main():
     if a.compare_auto and a.tx_cpu is None and a.rx_cpu is None:
         p.error("--compare-auto requires --tx-cpu or --rx-cpu")
     try:
+        check_writer(a.writer, a.record, a.ring_mib, a.writer_cpu)
         check_cpu(a.tx_cpu)
         check_cpu(a.rx_cpu)
     except ValueError as exc:
@@ -249,12 +277,14 @@ def main():
     rows = []
     with (a.output / "results.csv").open("w", newline="") as file:
         for index, case in enumerate(_sweep(a, rates), start=1):
-            count, block, target, fmt, strategy, warmup, (tx_cpu, rx_cpu) = case
+            count, block, target, fmt, strategy, warmup, (tx_cpu, rx_cpu, writer_cpu), mode = case
             mbps, rate, samples = _workload(target, bool(a.msps), count, fmt, a.seconds)
             run = raw_run(index, 1_090_000_000, rate, fmt)
             args = (a.output, a.record, a.keep_recordings, run, count, samples, block, mbps, a.buffer_bytes)
             options = dict(strategy=strategy, warmup_ms=warmup, tx_cpu=tx_cpu, rx_cpu=rx_cpu,
-                           stride=a.trace_stride)
+                           stride=a.trace_stride, writer=mode,
+                           ring_mib=a.ring_mib if mode == "async" else None,
+                           writer_cpu=writer_cpu if mode == "async" else None)
             if a.fresh_process:
                 with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
                     row = pool.submit(_trial, *args, **options).result()
@@ -268,11 +298,15 @@ def main():
             file.flush()
             placement = "/".join("auto" if cpu is None else str(cpu) for cpu in (tx_cpu, rx_cpu))
             lead = "no probe" if warmup is None else f"{warmup} ms lead"
-            print(f"Run {index} {strategy} {fmt} {count} RX {block} pairs, {lead}, CPU {placement}, "
+            print(f"Run {index} {row['writer']} {strategy} {fmt} {count} RX {block} pairs, {lead}, CPU {placement}, "
                   f"target {mbps:g} Mb/s, "
                   f"received {row['received_mbps']:.1f} Mb/s, lost {row['lost_samples']} pairs",
                   flush=True)
             if a.record:
+                queue = (f"peak ring {row['ring_peak_bytes']}/{row['ring_bytes_per_stream']} bytes, "
+                         if mode == "async" else "")
+                print(f"  Longest RX interval {row['max_rx_pause_ms']:.3f} ms, {queue}"
+                      f"{row['write_stalls']} writes >= 1 ms, longest {row['max_write_ms']:.3f} ms")
                 print(f"  Verified {row['verified_iq']} IQ pairs, missing in first {STARTUP_MS} ms "
                       f"{row['startup_lost_samples']}, later {row['later_lost_samples']}", flush=True)
     write_report(rows, a.output, environment, fixed_samples=bool(a.msps))

@@ -1,5 +1,6 @@
 // Python sets up sockets and recording metadata. Keep packet loops outside the GIL.
 #include "packet.hpp"
+#include "writer.hpp"
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 #include <poll.h>
@@ -187,7 +188,8 @@ struct Buffered {
 
 struct Receiver {
     static constexpr size_t window = 32;
-    std::ofstream file;
+    Recorder *recorder = nullptr;
+    size_t output = 0;
     std::map<uint64_t, Buffered> pending;
     std::deque<uint64_t> recent;
     std::vector<Byte> raw;
@@ -203,7 +205,7 @@ struct Receiver {
             ++invalid;
             return;
         }
-        if (file.is_open()) {
+        if (recorder) {
             if (segments.empty() || h.first != next)
                 segments.emplace_back(samples, h.first);
             if (bytes != 4) {
@@ -211,7 +213,7 @@ struct Receiver {
                 decode(data, raw.data(), h.count, bytes);
                 data = raw.data();
             }
-            file.write(reinterpret_cast<const char *>(data), h.count * 4);
+            recorder->append(output, data, h.count * 4);
         }
         if (h.flags & upstream_loss) ++upstream;
         if (recent.size() == window) recent.pop_front();
@@ -277,25 +279,36 @@ struct Receiver {
 
 py::dict receive(int fd, uint32_t run, const Paths &paths, const std::string &format,
                  int initial_ms, int idle_ms, uint64_t expected, unsigned trace_stride,
-                 bool drain, Byte version, size_t block) {
+                 bool drain, Byte version, size_t block, size_t ring_mib,
+                 const std::vector<int> &writer_cpus, py::object ready_callback) {
     check_version(version);
     const auto fmt = encoding(format);
     const int bytes = fmt.bytes;
     if (paths.empty() || initial_ms < 1 || idle_ms < 1)
         throw std::invalid_argument("streams and finite positive timeouts required");
     Trace trace(expected, block, paths.size(), trace_stride);
+    if (ring_mib > 256 || (!ring_mib && !writer_cpus.empty()))
+        throw std::invalid_argument("invalid writer options");
+    const size_t capacity = (ring_mib * 1024 * 1024 / paths.size()) & ~size_t{3};
+    if (ring_mib && capacity < 4) throw std::invalid_argument("ring too small for stream count");
+    Recorder recorder;
     std::map<Key, Receiver> streams;
     for (const auto &[key, path] : paths) {
         auto &stream = streams[key];
         if (!path.empty()) {
-            stream.file.exceptions(std::ios::badbit | std::ios::failbit);
-            stream.file.open(path, std::ios::binary);
+            stream.output = recorder.add(path, capacity);
+            stream.recorder = &recorder;
+        } else if (ring_mib) {
+            throw std::invalid_argument("async writer requires recording paths");
         }
     }
+    if (ring_mib) recorder.start(writer_cpus);
+    if (!ready_callback.is_none()) ready_callback();
 
     uint64_t malformed = 0, foreign = 0, datagrams = 0;
     uint64_t format_mismatches = 0, version_mismatches = 0;
     Clock::time_point first, last;
+    Clock::duration max_pause{};
     {
         py::gil_scoped_release unlock;
         // One extra byte detects an oversized datagram even if recv truncates it.
@@ -307,7 +320,10 @@ py::dict receive(int fd, uint32_t run, const Paths &paths, const std::string &fo
         while (true) {
             auto left = deadline - Clock::now();
             if (left <= Clock::duration::zero()) break;
-            if (++iterations % 4096 == 0) check_interrupt();
+            if (++iterations % 4096 == 0) {
+                recorder.check();
+                check_interrupt();
+            }
             if (waiting) {
                 const auto timeout = std::chrono::ceil<std::chrono::milliseconds>(left).count();
                 int ready = ::poll(&socket, 1, std::min(250, int(timeout)));
@@ -358,19 +374,34 @@ py::dict receive(int fd, uint32_t run, const Paths &paths, const std::string &fo
                 continue;
             }
             if (!datagrams++) first = now;
+            else max_pause = std::max(max_pause, now - last);
             last = now;
             deadline = now + std::chrono::milliseconds(idle_ms);
             trace.stamp(h, now);
             it->second.accept(h, data.data() + header_size, bytes);
         }
-        for (auto &[key, stream] : streams) {
-            stream.flush(bytes, true);
-            if (stream.file.is_open()) stream.file.close();
-        }
+        for (auto &[key, stream] : streams) stream.flush(bytes, true);
+        recorder.finish();
     }
     py::dict results, counters;
-    for (const auto &[key, stream] : streams)
-        counters[py::cast(key)] = stream.report(expected);
+    size_t peak = 0;
+    for (const auto &[key, stream] : streams) {
+        auto report = stream.report(expected);
+        if (stream.recorder) {
+            size_t used = recorder.peak(stream.output);
+            report["ring_peak_bytes"] = used;
+            peak = std::max(peak, used);
+        }
+        counters[py::cast(key)] = report;
+    }
+    results["ring_bytes_per_stream"] = capacity;
+    results["ring_peak_bytes"] = peak;
+    results["max_rx_pause_ms"] = Seconds(max_pause).count() * 1000;
+    results["write_calls"] = recorder.stats.calls;
+    results["write_stalls"] = recorder.stats.stalls;
+    results["max_write_ms"] = recorder.stats.max_ms;
+    results["written_bytes"] = recorder.stats.bytes;
+    results["writer_cpu_s"] = recorder.stats.cpu_s;
     results["streams"] = counters;
     results["malformed"] = malformed;
     results["format_mismatches"] = format_mismatches;
@@ -407,6 +438,8 @@ PYBIND11_MODULE(_stream, module) {
     module.def("send", &pluto::send_streams);
     module.def("receive", &pluto::receive, py::arg("fd"), py::arg("run"), py::arg("paths"),
                py::arg("format"), py::arg("initial_ms"), py::arg("idle_ms"), py::arg("expected"),
-               py::arg("trace_stride"), py::arg("drain"), py::arg("version"), py::arg("block") = 0);
+               py::arg("trace_stride"), py::arg("drain"), py::arg("version"), py::arg("block") = 0,
+               py::arg("ring_mib") = 0, py::arg("writer_cpus") = std::vector<int>{},
+               py::arg("ready_callback") = py::none());
     module.def("transcode", &pluto::transcode);
 }

@@ -295,6 +295,114 @@ Expect 781,250 slots on each side, 375,000,000 verified pairs and up to
 1.5 GB of temporary recording per trial. These runs exercise the new
 implementation separately from the fixed reservation experiment above.
 
+### Why move file writes off the receiver?
+
+On hft02 at 600 Mb/s, the first three five-second recordings with dynamic
+trace sizing lost 105, 0 and 0 packets. All eight follow-up five-second
+trials passed with either the default socket buffer or twice that size.
+In four 15-second runs the default buffer lost 6,998 packets in one run
+and zero in the other. Both larger-buffer runs passed. These samples are
+too small to identify a reliable buffer size.
+
+We kept the default 212,992-byte socket buffer and timed packet arrivals.
+The sender generated a combined 25 million IQ pairs/s with the
+settings below. Each missing packet matched a socket drop in the totals.
+
+| 15 s trial | Lost packets | Longest RX interval (ms) | First loss in trial (ms) |
+|---|---:|---:|---:|
+| Record | 383 | 8.847 | 5,001.211 |
+| Discard | 0 | 1.347 | — |
+| Discard | 0 | 0.837 | — |
+| Record | 63 | 2.225 | 326.974 |
+
+A temporary build then measured time inside synchronous file writes. In
+one 15-second recording the longest RX interval was 3.005 ms. A write
+occupied 2.992 ms of that interval. The first missing packet was sent
+1.794 ms into the interval, during that write. All 79 missing packets
+matched socket drops. The second recording had no gaps and a longest
+write of 0.424 ms. These elapsed times include any time the OS descheduled
+the thread. They cannot establish physical disk latency.
+
+### Compare synchronous and asynchronous recording
+
+With the Section A virtual environment installed, run
+`sh scripts/compare_writers.sh` from the repository root on a lightly
+loaded hft02. The script builds the module, tests it, then runs this
+loopback comparison in a fresh output directory.
+
+```sh
+nice -n 10 pluto-bench captures/writers-15s --record --writer both \
+  --ring-mib 16 --writer-cpu 3 --tx-cpu 1 --rx-cpu 2 --msps 12.5 \
+  --encodings ci12_packed_le --receivers 2 --blocks 480 --strategies poll \
+  --warmup-ms 50 --seconds 15 --repeat 2 --fresh-process --trace-stride 1
+```
+
+The order is sync, async, async, sync. The two modes use the same socket
+settings, sender, receiver, decoder, file format and verification. Only
+async uses the third CPU. Override the script's CPU choices with
+`TX_CPU`, `RX_CPU` and `WRITER_CPU` if necessary. For automatic scheduling
+use the command above without the three CPU options. Each trial targets
+375,000,000 IQ pairs, 781,250 timed packets and up to 1.5 GB of temporary
+data. Four trials can write 6 GB in total. The script leaves reports and
+CSVs, and removes each trial's IQ files after verification.
+
+* **Sync** is the default for both `pluto-receive --output DIR` and
+  `pluto-bench --record`. The RX thread writes each accepted packet.
+* **Async** uses `--writer async` on either tool. After reordering and
+  decoding, RX copies each complete packet into a preallocated single-producer,
+  single-consumer byte ring for its file. One native writer thread visits
+  all rings, writing up to 256 KiB of contiguous data per visit. Batches
+  start at 64 KiB or a quarter of the ring, whichever is smaller. When no
+  batches are ready the writer sleeps for 100 µs. Short tails drain on
+  shutdown, including after the RX idle timeout. The optional Linux
+  `--writer-cpu` pins only the writer. With no writer pin, it inherits
+  the original CPU choices from before RX pinning.
+* **Capacity** defaults to 16 MiB total. `--ring-mib` accepts 1–256 MiB.
+  Divide by the number of RX/channel files and round down to whole IQ
+  pairs. With two raw streams, each empty 8 MiB ring can buffer about
+  168 ms at 50 MB/s. A sustained deficit will still fill it. The receiver
+  raises an overflow error with occupancy and requested bytes if a whole
+  packet cannot fit. Overflow or file errors abort the trial and prevent
+  publication of that recording. Previously completed trials remain in
+  `results.csv`. On normal completion the receiver joins the writer and
+  checks file close and byte counts before publishing metadata.
+
+Read `results.csv` alongside `report.md`. Compare per-trial loss,
+`socket_drops` (blank if unavailable), `verified_iq`, the startup split
+and `max_rx_pause_ms` (longest interval between matching datagrams).
+`write_calls`, `write_stalls` (calls lasting at least 1 ms) and
+`max_write_ms` measure C++ stream writes, including any descheduling.
+They exclude close and durable storage flushes. The highest observed
+occupancy of any single ring is `ring_peak_bytes`, compared with
+`ring_bytes_per_stream`. Recording rates use the existing packet interval,
+excluding final drain and verification. RX CPU includes sync writes.
+For async, add `writer_cpu_pct` to `rx_cpu_pct` for combined CPU cost.
+The writer CPU counter covers its thread lifetime divided by the packet
+interval, including work during the warm-up and idle timeout.
+
+### Local writer comparison · 2026-12-21
+
+All [12 development trials](results/2026-12-21-local-writers.csv) targeted
+600 Mb/s using the parameters above. Linux ran in an arm64 Docker container
+on the Mac with Python 3.12.16, twice through the four-trial sequence.
+macOS used Python 3.14, five-second trials, automatic scheduling and one
+four-trial sequence. Compare modes within each environment. The unmodified
+socket defaults differed. Use platform, round and run ID to identify a row.
+
+| Environment | Writer | Complete | Lost packets | Missing IQ in first 20 ms | Missing IQ later | C++ write calls |
+|---|---|---:|---:|---:|---:|---:|
+| Linux container | Sync | 0/4 | 443 | 119,520 | 93,120 | 3,124,557 |
+| Linux container | Async | 3/4 | 77 | 36,960 | 0 | 60,400 |
+| macOS | Sync | 0/2 | 4,151 | 311,760 | 1,680,720 | 516,685 |
+| macOS | Async | 0/2 | 2,951 | 297,280 | 1,119,200 | 14,449 |
+
+All retained IQ matched the synthetic pattern. Both environments saw
+fewer write calls and fewer lost packets with batching and the extra
+thread. The Linux async losses were confined to startup. The Mac still
+lost packets throughout both modes. The comparison changes batching and
+thread placement together. Small trial counts and shared host scheduling
+limit the conclusions. Repeat on hft02 before selecting a writer there.
+
 ## Results · 2026-12-20
 
 These measurements were made at commit `bbcfd3a` using the original 20-byte

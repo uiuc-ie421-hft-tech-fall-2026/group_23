@@ -256,7 +256,8 @@ def test_native_thread_affinity(monkeypatch):
     assert os.sched_getaffinity(0) == original
 
 
-def test_standalone_sender_receiver_options(tmp_path):
+@pytest.mark.parametrize("writer", ["sync", "async"])
+def test_standalone_sender_receiver_options(tmp_path, writer):
     config = Path(__file__).parents[1] / "docs/examples/raw/run.json"
     # Port zero lets the OS select a free loopback port for this receiver.
     tx_cpu, rx_cpu = [], []
@@ -266,7 +267,7 @@ def test_standalone_sender_receiver_options(tmp_path):
         rx_cpu = ["--rx-cpu", str(max(allowed))]
     out = tmp_path / "sigmf"
     with subprocess.Popen(
-        [BENCH.with_name("pluto-receive"), config, "--port", "0", "--output", out,
+        [BENCH.with_name("pluto-receive"), config, "--port", "0", "--output", out, "--writer", writer,
          "--expected-samples", "512", "--idle-ms", "50", "--initial-ms", "5000", *rx_cpu],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     ) as worker:
@@ -279,6 +280,7 @@ def test_standalone_sender_receiver_options(tmp_path):
         report, err = worker.communicate(timeout=10)
         assert worker.returncode == 0, err
     assert json.loads(report)["samples"] == 1024
+    assert json.loads(report)["writer"] == writer
 
 
 def test_missing_stream_and_intact_peer(tmp_path):

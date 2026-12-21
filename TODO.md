@@ -33,7 +33,9 @@ with no drops and low latency. Needs no PL changes.
   - [x] Compare receiver warm-up, CPU placement, packet size and socket buffers on hft02 loopback
   - [x] Measure trace allocation with and without SigMF recording and log the 18 trials in `docs/tuning.md`
   - [x] Preallocate bounded TX/RX timestamp storage and test trace coverage, gaps and saved IQ
-  - [ ] Repeat the five-second recording test on hft02 with dynamic sizing, then check longer runs
+  - [x] Repeat the five-second recording test on hft02 with dynamic sizing, then check longer runs
+  - [x] Measure synchronous write stalls and implement a bounded asynchronous SigMF writer with regression tests
+  - [ ] Compare sync and async recording on hft02 with `scripts/compare_writers.sh`
 - [x] A4. Capture tool (pyadi-iio → SigMF) with an overflow counter, written now against the pyadi-iio API
 - [x] A5. Research Pluto+ firmware for the 7020 and the `iiod` data path; list candidate board-side knobs
 - [x] A6. **board** Get the Pluto+ on the network; record firmware version and confirm it reports a Zynq-7020

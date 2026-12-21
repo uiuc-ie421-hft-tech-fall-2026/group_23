@@ -115,14 +115,48 @@ def listen(address, port, buffer_bytes=None):
         raise
 
 
+def writer_options(parser, *, compare=False):
+    parser.add_argument("--writer", choices=("sync", "async", "both") if compare else ("sync", "async"),
+                        default="sync", help="SigMF write mode (default sync)")
+    parser.add_argument("--ring-mib", type=int, help="total async ring storage in MiB (default 16)")
+    parser.add_argument("--writer-cpu", type=int, help="Linux CPU for the async writer thread")
+
+
+def check_writer(writer, recording, ring_mib, writer_cpu):
+    if writer == "sync":
+        if ring_mib is not None or writer_cpu is not None:
+            raise ValueError("--ring-mib and --writer-cpu require an async writer")
+        return
+    if writer not in ("async", "both") or not recording:
+        raise ValueError("async writer requires recording")
+    if ring_mib is not None and not 1 <= ring_mib <= 256:
+        raise ValueError("--ring-mib must be between 1 and 256")
+    check_cpu(writer_cpu)
+
+
+def writer_mask(writer, writer_cpu, rx_cpu):
+    # A thread inherits its creator's mask. Save the original before RX is pinned.
+    if writer_cpu is not None:
+        return [writer_cpu]
+    if writer == "async" and rx_cpu is not None:
+        return sorted(os.sched_getaffinity(0))
+    return []
+
+
 def receive(sock, run, receivers, directory=None, expected=0, initial_ms=10000,
-            idle_ms=500, stride=0, strategy="drain", wire_version=WIRE_VERSION, *, block=0):
+            idle_ms=500, stride=0, strategy="drain", wire_version=WIRE_VERSION, *, block=0,
+            writer="sync", ring_mib=None, writer_cpus=(), ready_callback=None):
     """Use block only to size the timing trace. Zero means unknown packet size."""
+    if writer not in ("sync", "async"):
+        raise ValueError("choose sync or async for one recording")
+    check_writer(writer, directory is not None, ring_mib, None)
     paths = data_paths(run, receivers, directory)
     start = time.thread_time()
     result = _stream.receive(sock.fileno(), run.id, wire_paths(run, paths), run.encoding,
                              initial_ms, idle_ms, expected, stride, strategy == "drain", wire_version,
-                             block)
+                             block, (ring_mib or 16) if writer == "async" else 0, writer_cpus,
+                             ready_callback)
+    result["writer"] = writer if directory is not None else "none"
     result["cpu_s"] = time.thread_time() - start
     result["wire_version"] = wire_version
     result["wire_encoding"] = run.encoding
@@ -144,6 +178,8 @@ def receive(sock, run, receivers, directory=None, expected=0, initial_ms=10000,
                        wire_version=wire_version, wire_channel_id=run.wire_channel(k),
                        upstream_loss_flags=stats["upstream_loss_flags"],
                        missing_samples=stats["missing_samples"], expected_samples=expected or None)
+    if directory is not None and result["written_bytes"] != 4 * total:
+        raise RuntimeError("incomplete SigMF write")
     result["samples"] = total
     duration = result["seconds"]
     result["received_mbps"] = 8e-6 * total * WIDTH[run.encoding] / duration if duration else None
@@ -204,6 +240,7 @@ def receive_main():
     p.add_argument("config", type=Path)
     p.add_argument("--bind", default="127.0.0.1")
     p.add_argument("--rx-cpu", type=int, help="Linux CPU number for the receiver")
+    writer_options(p)
     p.add_argument("--output", type=Path, help="new recording directory, omit to discard")
     p.add_argument("--expected-samples", type=int, default=0, help="per stream, counts tail loss")
     p.add_argument("--buffer-bytes", type=int)
@@ -214,13 +251,18 @@ def receive_main():
     run = Run.load(a.config)
     try:
         check_cpu(a.rx_cpu)
+        check_writer(a.writer, a.output is not None, a.ring_mib, a.writer_cpu)
+        mask = writer_mask(a.writer, a.writer_cpu, a.rx_cpu)
     except ValueError as exc:
         p.error(str(exc))
     with affinity(a.rx_cpu), listen(a.bind, a.port, a.buffer_bytes) as sock:
         def record(directory):
-            print(f"Listening on UDP port {sock.getsockname()[1]}", file=sys.stderr, flush=True)
+            def ready():
+                print(f"Listening on UDP port {sock.getsockname()[1]}", file=sys.stderr, flush=True)
             result = receive(sock, run, a.receivers, directory, a.expected_samples,
-                             a.initial_ms, a.idle_ms, strategy=a.strategy, wire_version=a.wire_version)
+                             a.initial_ms, a.idle_ms, strategy=a.strategy, wire_version=a.wire_version,
+                             writer=a.writer, ring_mib=a.ring_mib, writer_cpus=mask, ready_callback=ready)
+            result["writer_cpu"] = a.writer_cpu
             result.pop("trace")
             return json.dumps(result, indent=2)
 

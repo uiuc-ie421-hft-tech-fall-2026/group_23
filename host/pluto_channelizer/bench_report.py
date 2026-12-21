@@ -8,7 +8,8 @@ from statistics import median
 from .bench_recording import STARTUP_MS
 
 SETTINGS = ("mode", "encoding", "receivers", "packet_samples", "strategy",
-            "warmup_ms", "tx_cpu", "rx_cpu", "buffer_bytes")
+            "warmup_ms", "tx_cpu", "rx_cpu", "buffer_bytes", "writer", "writer_cpu",
+            "ring_bytes_per_stream", "trace_stride")
 
 
 def summarize(rows):
@@ -21,19 +22,27 @@ def summarize(rows):
         summary = {k: first[k] for k in (*SETTINGS, "target_mbps", "target_msps_per_rx")}
         summary["trials"] = len(group)
         summary["complete"] = sum(r["lost_samples"] == r["invalid"] == 0 for r in group)
-        for key in ("received_mbps", "min_rx_msps", "p50_us", "p99_us", "rx_cpu_pct"):
+        for key in ("received_mbps", "min_rx_msps", "p50_us", "p99_us", "rx_cpu_pct", "writer_cpu_pct"):
             values = [r[key] for r in group if r[key] is not None]
             summary[key] = median(values) if values else None
-        for key in ("lost_samples", "lost_packets", "invalid", "startup_lost_samples",
+        for key in ("ring_peak_bytes", "max_write_ms", "max_rx_pause_ms"):
+            summary[key] = max(r[key] for r in group)
+        for key in ("write_calls", "write_stalls", "lost_samples", "lost_packets", "invalid", "startup_lost_samples",
                     "later_lost_samples", "verified_iq", "recorded_bytes"):
             summary[key] = sum(r[key] for r in group) if first[key] is not None else None
+        drops = [r["socket_drops"] for r in group]
+        summary["socket_drops"] = sum(drops) if None not in drops else None
         yield summary
 
 
 def _label(row):
     tx, rx = (row[k] if row[k] is not None else "auto" for k in ("tx_cpu", "rx_cpu"))
     lead = "no probe" if row["warmup_ms"] is None else f"{row['warmup_ms']} ms"
-    return (f"{row['encoding']} · {row['receivers']} RX · {row['packet_samples']} pairs · "
+    writer = row["writer"]
+    if writer == "async":
+        cpu = row["writer_cpu"] if row["writer_cpu"] is not None else "auto"
+        writer += f" (CPU {cpu})"
+    return (f"{writer} · {row['encoding']} · {row['receivers']} RX · {row['packet_samples']} pairs · "
             f"{row['strategy']} · {lead} · CPU {tx}/{rx}")
 
 
@@ -127,6 +136,14 @@ def write_report(rows, output, environment, fixed_samples):
             line += f" | {r['startup_lost_samples']:,} | {r['later_lost_samples']:,} | {r['verified_iq']:,}"
         lines.append(line)
     if record:
+        lines.extend(["", "## Recording performance", "",
+                      "Configuration | Writer CPU % | Write calls | Writes ≥1 ms | Max write ms | Max RX interval ms | Peak bytes / ring capacity",
+                      "---|---:|---:|---:|---:|---:|---:"])
+        for r in summary:
+            cpu = f"{r['writer_cpu_pct']:.1f}" if r["writer"] == "async" else "included in RX"
+            peak = f"{r['ring_peak_bytes']:,} / {r['ring_bytes_per_stream']:,}" if r["ring_bytes_per_stream"] else "—"
+            lines.append(f"{_label(r)} | {cpu} | {r['write_calls']:,} | {r['write_stalls']:,} | "
+                         f"{r['max_write_ms']:.3f} | {r['max_rx_pause_ms']:.3f} | {peak}")
         lines.extend(["", "All retained pairs were checked against the synthetic pattern. "
                       "Writes may be cached. This measures neither durable disk throughput nor the radio link."])
     if options["plot"]:
