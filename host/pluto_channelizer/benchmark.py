@@ -14,11 +14,14 @@ from pathlib import Path
 import numpy as np
 
 from .config import WIDTH, raw_run
-from .stream import _stream, data_paths, listen, receive, transmit
+from .stream import WIRE_VERSION, _stream, data_paths, listen, receive, transmit
 
 
 def loopback(run, receivers, samples, block, mbps, buffer_bytes=None, stride=32, strategy="drain"):
     """Correlate sparse monotonic timestamps from two threads in the same process."""
+    if run.encoding == "ci12_packed_le":
+        # Synthetic load only. Real replays must never silently trim or pad data.
+        samples += -samples % 4
     with listen("127.0.0.1", 0, buffer_bytes) as sink, socket.socket(
             socket.AF_INET, socket.SOCK_DGRAM) as source, ThreadPoolExecutor(1) as worker:
         source.connect(sink.getsockname())
@@ -33,7 +36,8 @@ def loopback(run, receivers, samples, block, mbps, buffer_bytes=None, stride=32,
     duration = max(tx["seconds"], rx["seconds"])
     stats = list(rx["streams"].values())
     return dict(
-        run_id=run.id, encoding=run.encoding, receivers=receivers, packet_samples=block, strategy=strategy,
+        run_id=run.id, wire_version=WIRE_VERSION, encoding=run.encoding, receivers=receivers,
+        packet_samples=block, samples_per_rx=samples, strategy=strategy,
         buffer_bytes=rx["buffer_bytes"], target_mbps=mbps, seconds=duration,
         target_msps_per_rx=run.rate / 1e6,
         sent_mbps=8e-6 * tx["payload_bytes"] / duration,
@@ -128,11 +132,18 @@ def main():
     rates = a.msps or a.rates
     if (any(rate <= 0 or not math.isfinite(rate) for rate in rates)
             or not math.isfinite(a.seconds) or a.seconds <= 0 or a.repeat < 1
-            or any(not 1 <= b <= 256 for b in a.blocks)):
-        p.error("use positive rates, durations, repetitions and 1–256 IQ pairs per packet")
+            or any(b < 1 for b in a.blocks)):
+        p.error("use positive rates, durations, repetitions and IQ pairs per packet")
+    if "ci12_packed_le" in a.encodings and any(b % 4 for b in a.blocks):
+        p.error("packed ci12 requires a multiple of 4 IQ pairs per packet")
+    for fmt in a.encodings:
+        limit = _stream.max_samples(fmt, 1500)
+        if any(b > limit for b in a.blocks):
+            p.error(f"MTU 1500 allows up to {limit} IQ pairs per packet for {fmt}")
     a.output.mkdir(parents=True)
     environment = {"platform": platform.platform(), "python": platform.python_version(),
-                   "mode": "loopback", "options": vars(a)}
+                   "mode": "loopback", "wire_version": WIRE_VERSION,
+                   "header_bytes": _stream.HEADER_SIZE, "options": vars(a)}
     (a.output / "environment.json").write_text(json.dumps(environment, default=str, indent=2))
     codecs = [codec_bench(fmt) for fmt in a.encodings]
     (a.output / "codecs.json").write_text(json.dumps(codecs, indent=2))

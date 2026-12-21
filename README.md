@@ -87,6 +87,12 @@ Expect 768 of 1,024 pairs on `rx1_ch005` and all 1,024 on the other three
 streams. Open the printed `stats.json` path or inspect the adjacent SigMF files.
 Each run gets a fresh directory under `captures/`.
 
+The [I3 sender and receiver](docs/interfaces.md#i3--udp-payload) use a
+24-byte header on UDP port 50000. Rebuild the C++ module after updating.
+Both tools default to wire version 2. To exchange packets with
+`advay/link-tools`, add `--wire-version 1` to the tool on this branch.
+The previous 20-byte protocol is retired.
+
 The demo needs no SDR driver. Tests for the C++ module skip before the build.
 Four additional tests require the [libiio emulator setup](docs/tuning.md#emulator).
 For the byte layout and example files see [interfaces](docs/interfaces.md).

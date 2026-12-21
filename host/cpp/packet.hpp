@@ -8,16 +8,36 @@
 
 namespace pluto {
 using Byte = std::uint8_t;
-constexpr size_t header_size = 20;
-constexpr size_t max_samples = 256;
-constexpr size_t max_bytes = header_size + 4 * max_samples;
-using Datagram = std::array<Byte, max_bytes>;
+constexpr Byte wire_version = 2;
+constexpr Byte upstream_loss = 0x01;
+constexpr size_t header_size = 24;
+constexpr size_t ipv4_udp_overhead = 20 + 8;
+constexpr size_t max_datagram = 65535 - ipv4_udp_overhead;
 
-inline int width(const std::string &format) {
-    if (format == "ci16_le") return 4;
-    if (format == "ci12_packed_le") return 3;
-    if (format == "ci8") return 2;
+struct Encoding {
+    Byte id;
+    int bytes;
+    size_t group;
+};
+
+inline Encoding encoding(const std::string &format) {
+    if (format == "ci16_le") return {0, 4, 1};
+    if (format == "ci8") return {1, 2, 1};
+    if (format == "ci12_packed_le") return {2, 3, 4};
     throw std::invalid_argument("unknown encoding");
+}
+
+inline size_t max_samples(Encoding fmt, size_t mtu) {
+    if (mtu > 65535 || mtu <= ipv4_udp_overhead + header_size)
+        throw std::invalid_argument("invalid IPv4 MTU");
+    const size_t n = (mtu - ipv4_udp_overhead - header_size) / fmt.bytes;
+    return n - n % fmt.group;
+}
+
+inline void check_version(Byte version) {
+    // Both choices use the 24-byte layout. Version 1 is Adi's draft.
+    if (version != 1 && version != wire_version)
+        throw std::invalid_argument("unsupported I3 wire version");
 }
 
 template <typename T>
@@ -33,29 +53,38 @@ T get(const Byte *in) {
 }
 
 struct Header {
-    Byte rx;
-    uint16_t channel;
+    Byte version, format, rx, flags;
+    uint16_t channel, count;
     uint32_t run, sequence;
     uint64_t first;
 
     void write(Byte *p) const {
-        p[0] = 1;
-        p[1] = rx;
-        put(p + 2, channel);
-        put(p + 4, run);
-        put(p + 8, sequence);
-        put(p + 12, first);
+        p[0] = version;
+        p[1] = format;
+        p[2] = rx;
+        p[3] = flags;
+        put(p + 4, channel);
+        put(p + 6, count);
+        put(p + 8, run);
+        put(p + 12, sequence);
+        put(p + 16, first);
     }
 
     static Header read(const Byte *p) {
-        return {p[1], get<uint16_t>(p + 2), get<uint32_t>(p + 4),
-                get<uint32_t>(p + 8), get<uint64_t>(p + 12)};
+        return {p[0], p[1], p[2], p[3], get<uint16_t>(p + 4), get<uint16_t>(p + 6),
+                get<uint32_t>(p + 8), get<uint32_t>(p + 12), get<uint64_t>(p + 16)};
     }
 };
 
 inline int sign_extend(unsigned v, unsigned bits) {
     const int sign = 1 << (bits - 1);
     return (int(v) ^ sign) - sign;
+}
+
+// Match the reference sender's clip(floor(x / 16 + 0.5), -128, 127).
+// Bias before integer division so negative values round the same way.
+inline Byte quantize_ci8(int value) {
+    return Byte(std::min(127, (value + 2048 + 8) / 16 - 128));
 }
 
 // Disk always holds unscaled ci16_le. Narrow wire formats accept signed ADC counts.
@@ -74,9 +103,8 @@ inline void encode(const Byte *src, Byte *dst, size_t count, int bytes) {
             dst[1] = Byte(((unsigned(i) >> 8) & 15) | (unsigned(q) << 4));
             dst[2] = Byte(unsigned(q) >> 4);
         } else {
-            // Keep the top eight bits, including sign, of each 12-bit count.
-            dst[0] = Byte(unsigned(i) >> 4);
-            dst[1] = Byte(unsigned(q) >> 4);
+            dst[0] = quantize_ci8(i);
+            dst[1] = quantize_ci8(q);
         }
     }
 }

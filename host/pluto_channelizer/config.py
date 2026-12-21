@@ -1,4 +1,4 @@
-"""The agreed v1 FM profile and an opt-in raw/variable-width v2 profile."""
+"""FM and raw run profiles. The JSON schema version is independent of I3."""
 
 import json
 from contextlib import contextmanager
@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 WIDTH = {"ci16_le": 4, "ci12_packed_le": 3, "ci8": 2}
+WIDEBAND = 0xFFFF
 
 
 def integer(obj, name, low=0, high=2**63 - 1):
@@ -39,18 +40,16 @@ class Run:
         integer(spec, "run_id", 0, 2**32 - 1)
         center = integer(spec, "center_frequency_hz")
         fs = integer(spec, "input_sample_rate_hz", 1)
-        if version == 1:
-            if spec.get("wire_encoding", "ci16_le") != "ci16_le" or spec.get("mode", "fm") != "fm":
-                raise ValueError("v1 uses FM and ci16_le")
-            encoding = "ci16_le"
-        else:
-            encoding = spec.get("wire_encoding")
-            if not isinstance(encoding, str) or encoding not in WIDTH:
-                raise ValueError("unknown or missing wire_encoding")
-            if spec.get("mode") == "raw":
-                return cls(spec, fs, {0: center}, encoding)
-            if spec.get("mode") != "fm":
-                raise ValueError("v2 requires mode raw or fm")
+        # The shared FM schema permits extra keys. Accept an explicit I3
+        # encoding there too, keeping existing FM files pinned to ci16_le.
+        encoding = spec.get("wire_encoding", "ci16_le" if version == 1 else None)
+        if not isinstance(encoding, str) or encoding not in WIDTH:
+            raise ValueError("unknown or missing wire_encoding")
+        mode = spec.get("mode", "fm" if version == 1 else None)
+        if version == 2 and mode == "raw":
+            return cls(spec, fs, {0: center}, encoding)
+        if mode != "fm":
+            raise ValueError("expected FM or a v2 raw run")
 
         bins = integer(spec, "num_bins", 1, 65536)
         factor = integer(spec, "oversampling_factor", 1, bins)
@@ -64,7 +63,7 @@ class Run:
         for channel in selected:
             if not isinstance(channel, dict):
                 raise ValueError("invalid channel")
-            k = integer(channel, "channel_id", 0, bins - 1)
+            k = integer(channel, "channel_id", 0, min(bins - 1, WIDEBAND - 1))
             hz = integer(channel, "center_frequency_hz")
             offset = k if 2 * k < bins else k - bins
             if k in channels or (hz - center) * bins != offset * fs:
@@ -74,6 +73,10 @@ class Run:
 
     def streams(self, receivers):
         return [(rx, k) for rx in range(receivers) for k in self.channels]
+
+    def wire_channel(self, k):
+        """Keep raw recordings at local channel 0 while reserving bin 0 for FM on UDP."""
+        return WIDEBAND if self.spec.get("mode") == "raw" else k
 
 
 def raw_run(run_id, center, rate, encoding="ci16_le"):

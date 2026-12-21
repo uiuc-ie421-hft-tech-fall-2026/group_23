@@ -15,7 +15,7 @@ The proposed I3 UDP stream and the radio's existing IIO stream use different
 protocols. Packing before a network transfer requires support on its sending
 end. Packing a recording on the host cannot increase the board's IIO rate.
 
-## Reproduce the local experiments
+## Run the local experiments
 
 Build the [Section A tools](../README.md) and activate the virtual environment.
 Use a fresh output directory each time. All rates use decimal units and count
@@ -51,6 +51,11 @@ pluto-bench captures/large-buffer --msps 6 8 --encodings ci16_le ci12_packed_le 
   signal time. It cannot measure one-way latency across machines by itself.
 
 ## Results · 2026-12-20
+
+These measurements were made at commit `bbcfd3a` using the original 20-byte
+header and truncating ci8 conversion. Current runs use the 24-byte header,
+round ci8 samples and record the wire version and actual count per receiver
+in the CSV. The rates still exclude all header bytes.
 
 macOS 26.6.2 arm64, Python 3.14, Release build, IPv4 loopback, two receivers,
 256 pairs per packet, default reported receive buffer 786,896 bytes.

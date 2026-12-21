@@ -17,6 +17,7 @@ def test_profiles():
     fm = Run.load(EXAMPLES / "fm/run.json")
     assert fm.rate == 400_000 and fm.channels == {5: 99100000, 123: 97100000}
     assert fm.encoding == "ci16_le"
+    assert Run.parse(dict(fm.spec, wire_encoding="ci8")).encoding == "ci8"
     raw = Run.load(EXAMPLES / "raw/run.json")
     assert raw.rate == 8_000_000 and raw.encoding == "ci12_packed_le"
     assert raw.channels == {0: 1090000000}
@@ -26,7 +27,9 @@ def test_profiles():
 @pytest.mark.parametrize("change", [
     {"run_id": -1}, {"run_id": 1 << 32}, {"format_version": 3}, {"num_bins": False},
     {"output_sample_rate_hz": 5}, {"input_sample_rate_hz": "1"}, {"oversampling_factor": 0},
-    {"wire_encoding": "ci8"}, {"selected_channels": []},
+    {"wire_encoding": "ci32"}, {"mode": "raw"}, {"selected_channels": []},
+    {"num_bins": 65536, "input_sample_rate_hz": 13107200000,
+     "selected_channels": [{"channel_id": 65535, "center_frequency_hz": 97900000}]},
     {"selected_channels": [{"channel_id": 123, "center_frequency_hz": 99100000}]},
     {"selected_channels": [{"channel_id": 5, "center_frequency_hz": 99100000}] * 2},
     {"format_version": 2, "mode": "fm"}, {"format_version": 2, "wire_encoding": "bad"},

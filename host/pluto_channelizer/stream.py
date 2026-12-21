@@ -16,11 +16,17 @@ except ImportError as exc:
     raise ImportError("Build the native module first (README, Section A)") from exc
 
 NO_FAULT = ("none", 0, 0, 0)
+DEFAULT_PORT = 50000
+WIRE_VERSION = _stream.WIRE_VERSION
 
 
 def data_paths(run, receivers, directory=None):
     return {key: str(stem(directory, *key).with_suffix(".sigmf-data")) if directory else ""
             for key in run.streams(receivers)}
+
+
+def wire_paths(run, paths):
+    return {(rx, run.wire_channel(k)): path for (rx, k), path in paths.items()}
 
 
 def replay_paths(run, receivers, directory):
@@ -33,11 +39,14 @@ def replay_paths(run, receivers, directory):
         captures = meta["captures"]
         if (fields["core:sample_rate"] != run.rate or fields["pluto:run_id"] != run.id
                 or fields["pluto:rx_id"] != rx or fields["pluto:channel_id"] != k
+                or fields.get("pluto:wire_encoding", run.encoding) != run.encoding
+                or fields.get("pluto:wire_channel_id", run.wire_channel(k)) != run.wire_channel(k)
                 or any(c["core:frequency"] != run.channels[k] for c in captures)):
             raise ValueError(f"metadata disagrees with run.json for {path}")
         if (not captures or captures[0]["core:sample_start"] != 0
                 or any(c.get("core:global_index", c["core:sample_start"]) != c["core:sample_start"]
-                       for c in captures) or fields.get("pluto:missing_samples", 0)):
+                       for c in captures) or fields.get("pluto:missing_samples", 0)
+                or fields.get("pluto:upstream_loss_flags", 0)):
             raise ValueError("replay requires continuous input starting at zero")
         if fields.get("pluto:capture", {}).get("overflow_intervals"):
             raise ValueError("recorded radio overflow has an unknown gap position")
@@ -46,17 +55,22 @@ def replay_paths(run, receivers, directory):
     return paths, counts.pop()
 
 
-def transmit(sock, run, paths, samples, block=256, mbps=None, fault=NO_FAULT, stride=0):
+def transmit(sock, run, paths, samples, block=256, mbps=None, fault=NO_FAULT, stride=0,
+             wire_version=WIRE_VERSION, mtu=1500):
     if mbps is None:
         mbps = run.rate * len(paths) * WIDTH[run.encoding] * 8 / 1e6
     action, rx, k, seq = fault
+    needs_next = action in ("reorder", "upstream-loss")
     if action != "none" and ((rx, k) not in paths or seq < 0
-                             or (seq + int(action == "reorder")) * block >= samples):
+                             or (seq + int(needs_next)) * block >= samples):
         raise ValueError("fault target outside recording")
+    fault = (action, rx, run.wire_channel(k), seq)
     start = time.thread_time()
-    tx = _stream.send(sock.fileno(), run.id, paths, run.encoding, samples, block,
-                      mbps, fault, stride)
+    tx = _stream.send(sock.fileno(), run.id, wire_paths(run, paths), run.encoding, samples,
+                      block, mbps, fault, stride, wire_version, mtu)
     tx["cpu_s"] = time.thread_time() - start
+    tx["wire_version"] = wire_version
+    tx["wire_encoding"] = run.encoding
     tx["target_mbps"] = mbps
     tx["sent_mbps"] = 8e-6 * tx["payload_bytes"] / max(tx["seconds"], 1e-9)
     return tx
@@ -75,25 +89,31 @@ def listen(address, port, buffer_bytes=None):
 
 
 def receive(sock, run, receivers, directory=None, expected=0, initial_ms=10000,
-            idle_ms=500, stride=0, strategy="drain"):
+            idle_ms=500, stride=0, strategy="drain", wire_version=WIRE_VERSION):
     paths = data_paths(run, receivers, directory)
     start = time.thread_time()
-    result = _stream.receive(sock.fileno(), run.id, paths, run.encoding, initial_ms,
-                             idle_ms, expected, stride, strategy == "drain")
+    result = _stream.receive(sock.fileno(), run.id, wire_paths(run, paths), run.encoding,
+                             initial_ms, idle_ms, expected, stride, strategy == "drain", wire_version)
     result["cpu_s"] = time.thread_time() - start
+    result["wire_version"] = wire_version
+    result["wire_encoding"] = run.encoding
     result["buffer_bytes"] = sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
     if not result["datagrams"]:
         raise TimeoutError(f"no matching packets, malformed={result['malformed']}, "
-                           f"foreign={result['foreign']}")
+                           f"foreign={result['foreign']}, format_mismatches={result['format_mismatches']}, "
+                           f"version_mismatches={result['version_mismatches']}")
     counts = result.pop("streams")
     result["streams"] = {}
     total = 0
-    for (rx, k), stats in counts.items():
+    for rx, k in paths:
+        stats = counts[rx, run.wire_channel(k)]
         segments = stats.pop("segments")
         total += stats["samples"]
         result["streams"][f"rx{rx}_ch{k:03d}"] = stats
         if directory is not None:
             write_meta(directory, run, rx, k, source="udp", segments=segments,
+                       wire_version=wire_version, wire_channel_id=run.wire_channel(k),
+                       upstream_loss_flags=stats["upstream_loss_flags"],
                        missing_samples=stats["missing_samples"], expected_samples=expected or None)
     result["samples"] = total
     duration = result["seconds"]
@@ -103,7 +123,9 @@ def receive(sock, run, receivers, directory=None, expected=0, initial_ms=10000,
 
 
 def common(p):
-    p.add_argument("--port", type=int, default=5000)
+    p.add_argument("--port", type=int, default=DEFAULT_PORT)
+    p.add_argument("--wire-version", type=int, choices=(1, 2), default=WIRE_VERSION,
+                   help="24-byte I3 header, 2 by default or 1 for Adi's draft")
     p.add_argument("--receivers", type=int, choices=(1, 2), default=2)
 
 
@@ -115,20 +137,27 @@ def send_main():
     p.add_argument("--traffic-samples", type=int, help="generate this many test pairs per stream")
     p.add_argument("--mbps", type=float, help="aggregate IQ payload target, 0 for unlimited")
     p.add_argument("--packet-samples", type=int, default=256)
+    p.add_argument("--mtu", type=int, default=1500, help="IPv4 path MTU in bytes")
     faults = p.add_mutually_exclusive_group()
-    for name in ("drop", "duplicate", "reorder"):
-        faults.add_argument("--" + name, nargs=3, type=int, metavar=("RX", "CHANNEL", "SEQ"))
+    fault_names = ("drop", "duplicate", "reorder", "upstream-loss")
+    for name in fault_names:
+        faults.add_argument("--" + name, dest=name, nargs=3, type=int,
+                            metavar=("RX", "CHANNEL", "SEQ"))
     a = p.parse_args()
     run = Run.load(a.config)
     if a.traffic_samples is not None:
         paths, samples = data_paths(run, a.receivers), a.traffic_samples
     else:
         paths, samples = replay_paths(run, a.receivers, a.config.parent)
-    fault = next(((name, *getattr(a, name)) for name in ("drop", "duplicate", "reorder")
+    fault = next(((name, *getattr(a, name)) for name in fault_names
                   if getattr(a, name)), NO_FAULT)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.connect((a.destination, a.port))
-        report = transmit(sock, run, paths, samples, a.packet_samples, a.mbps, fault)
+        try:
+            report = transmit(sock, run, paths, samples, a.packet_samples, a.mbps, fault,
+                              wire_version=a.wire_version, mtu=a.mtu)
+        except ValueError as exc:
+            p.error(str(exc))
     report.pop("trace")
     print(json.dumps(report, indent=2))
 
@@ -150,7 +179,7 @@ def receive_main():
         def record(directory):
             print(f"Listening on UDP port {sock.getsockname()[1]}", file=sys.stderr, flush=True)
             result = receive(sock, run, a.receivers, directory, a.expected_samples,
-                             a.initial_ms, a.idle_ms, strategy=a.strategy)
+                             a.initial_ms, a.idle_ms, strategy=a.strategy, wire_version=a.wire_version)
             result.pop("trace")
             return json.dumps(result, indent=2)
 

@@ -51,9 +51,14 @@ void pace(Clock::time_point start, double seconds) {
 
 py::dict send_streams(int fd, uint32_t run, const Paths &paths, const std::string &format,
                       uint64_t samples, size_t block, double mbps, const Fault &fault,
-                      unsigned trace_stride) {
-    const int bytes = width(format);
-    if (paths.empty() || !samples || !block || block > max_samples || !std::isfinite(mbps) ||
+                      unsigned trace_stride, Byte version, size_t mtu) {
+    check_version(version);
+    const auto fmt = encoding(format);
+    const int bytes = fmt.bytes;
+    if (block > max_samples(fmt, mtu)) throw std::invalid_argument("packet exceeds IPv4 MTU");
+    if (block % fmt.group || samples % fmt.group)
+        throw std::invalid_argument("packed ci12 requires block and total IQ counts divisible by 4");
+    if (paths.empty() || !samples || !block || !std::isfinite(mbps) ||
         mbps < 0 || (mbps > 0 && samples * 8.0 * bytes * paths.size() / (mbps * 1e6) > 1e9))
         throw std::invalid_argument("invalid send parameters");
     std::map<Key, std::ifstream> files;
@@ -70,14 +75,14 @@ py::dict send_streams(int fd, uint32_t run, const Paths &paths, const std::strin
     double elapsed;
     {
         py::gil_scoped_release unlock;
-        std::array<Byte, max_samples * 4> input{};
+        std::vector<Byte> input(block * 4);
         for (size_t i = 0; i < input.size() / 2; ++i)
             put(input.data() + 2 * i, uint16_t(int((i * 73) % 4096) - 2048));
 
-        Datagram packet{}, held{};
+        std::vector<Byte> packet(header_size + bytes * block), held;
         size_t held_size = 0;
         auto start = Clock::now();
-        auto transmit = [&](const Datagram &data, size_t size) {
+        auto transmit = [&](const std::vector<Byte> &data, size_t size) {
             if (mbps > 0) pace(start, payload * 8.0 / (mbps * 1e6));
             stamp(trace, Header::read(data.data()), Clock::now(), trace_stride);
             ssize_t n;
@@ -89,21 +94,26 @@ py::dict send_streams(int fd, uint32_t run, const Paths &paths, const std::strin
             payload += size - header_size;
         };
 
-        uint32_t seq = 0;
-        for (uint64_t first = 0; first < samples; ++seq) {
-            if (seq % 4096 == 0) check_interrupt();
+        const auto &[action, target_rx, target_channel, target_seq] = fault;
+        uint64_t index = 0;
+        for (uint64_t first = 0; first < samples; ++index) {
+            if (index % 4096 == 0) check_interrupt();
             const size_t count = std::min<uint64_t>(block, samples - first);
             const size_t size = header_size + bytes * count;
             for (const auto &[key, path] : paths) {
                 const auto [rx, channel] = key;
                 if (!path.empty())
                     files.at(key).read(reinterpret_cast<char *>(input.data()), count * 4);
-                Header{rx, channel, run, seq, first}.write(packet.data());
-                encode(input.data(), packet.data() + header_size, count, bytes);
-                const auto &[action, target_rx, target_channel, target_seq] = fault;
                 const bool match = rx == target_rx && channel == target_channel;
-                if (match && seq == target_seq) {
-                    if (action == "drop") continue;
+                // Loss before packetization consumes sample time but no UDP sequence number.
+                const bool upstream = match && action == "upstream-loss";
+                if (match && index == target_seq && (upstream || action == "drop")) continue;
+                const bool after_loss = upstream && index > target_seq;
+                const Byte flags = after_loss && index - 1 == target_seq ? upstream_loss : 0;
+                Header{version, fmt.id, rx, flags, channel, uint16_t(count), run,
+                       uint32_t(index - after_loss), first}.write(packet.data());
+                encode(input.data(), packet.data() + header_size, count, bytes);
+                if (match && index == target_seq) {
                     if (action == "duplicate") transmit(packet, size);
                     if (action == "reorder") {
                         held = packet;
@@ -132,8 +142,7 @@ py::dict send_streams(int fd, uint32_t run, const Paths &paths, const std::strin
 
 struct Buffered {
     Header header;
-    size_t count;
-    std::array<Byte, max_samples * 4> data;
+    std::vector<Byte> data;
 };
 
 struct Receiver {
@@ -141,12 +150,13 @@ struct Receiver {
     std::ofstream file;
     std::map<uint64_t, Buffered> pending;
     std::deque<uint64_t> recent;
+    std::vector<Byte> raw;
     std::vector<std::pair<uint64_t, uint64_t>> segments;
     uint64_t samples = 0, packets = 0, next = 0, highest = 0;
-    uint64_t missing = 0, duplicates = 0, reordered = 0, late = 0, invalid = 0;
+    uint64_t missing = 0, duplicates = 0, reordered = 0, late = 0, invalid = 0, upstream = 0;
     uint32_t next_seq = 0;
 
-    void commit(const Header &h, const Byte *data, size_t count, int bytes) {
+    void commit(const Header &h, const Byte *data, int bytes) {
         // Unsigned subtraction handles the transition from 0xffffffff to zero.
         const uint32_t gap = h.sequence - next_seq;
         if (h.first < next || gap > h.first - next) {
@@ -156,30 +166,35 @@ struct Receiver {
         if (file.is_open()) {
             if (segments.empty() || h.first != next)
                 segments.emplace_back(samples, h.first);
-            std::array<Byte, max_samples * 4> raw;
-            decode(data, raw.data(), count, bytes);
-            file.write(reinterpret_cast<const char *>(raw.data()), count * 4);
+            if (bytes != 4) {
+                raw.resize(h.count * 4);
+                decode(data, raw.data(), h.count, bytes);
+                data = raw.data();
+            }
+            file.write(reinterpret_cast<const char *>(data), h.count * 4);
         }
+        if (h.flags & upstream_loss) ++upstream;
         if (recent.size() == window) recent.pop_front();
         recent.push_back(h.first);
         missing += gap;
         next_seq = h.sequence + 1;
-        next = h.first + count;
-        samples += count;
+        next = h.first + h.count;
+        samples += h.count;
         ++packets;
     }
 
     void flush(int bytes, bool finish) {
         while (!pending.empty()) {
             auto it = pending.begin();
-            if (!finish && it->first > next && pending.size() <= window) break;
             auto &p = it->second;
-            commit(p.header, p.data.data(), p.count, bytes);
+            const bool known_gap = (p.header.flags & upstream_loss) && p.header.sequence == next_seq;
+            if (!finish && !known_gap && it->first > next && pending.size() <= window) break;
+            commit(p.header, p.data.data(), bytes);
             pending.erase(it);
         }
     }
 
-    void accept(Header h, const Byte *data, size_t count, int bytes) {
+    void accept(Header h, const Byte *data, int bytes) {
         if (h.first < next) {
             if (std::find(recent.begin(), recent.end(), h.first) != recent.end()) ++duplicates;
             else ++late;
@@ -187,7 +202,7 @@ struct Receiver {
         }
         if (h.first == next) {
             if (h.first < highest) ++reordered;
-            commit(h, data, count, bytes);
+            commit(h, data, bytes);
         } else {
             // Only allocate a packet copy on gaps or reordering.
             auto [it, inserted] = pending.try_emplace(h.first);
@@ -198,8 +213,7 @@ struct Receiver {
             if (h.first < highest) ++reordered;
             auto &p = it->second;
             p.header = h;
-            p.count = count;
-            std::copy_n(data, count * bytes, p.data.begin());
+            p.data.assign(data, data + h.count * bytes);
         }
         highest = std::max(highest, h.first);
         flush(bytes, false);
@@ -210,6 +224,7 @@ struct Receiver {
         r["packets"] = packets;
         r["samples"] = samples;
         r["missing_packets"] = missing;
+        r["upstream_loss_flags"] = upstream;
         r["missing_samples"] = (expected ? expected : next) - samples;
         r["duplicates"] = duplicates;
         r["reordered"] = reordered;
@@ -222,8 +237,10 @@ struct Receiver {
 
 py::dict receive(int fd, uint32_t run, const Paths &paths, const std::string &format,
                  int initial_ms, int idle_ms, uint64_t expected, unsigned trace_stride,
-                 bool drain) {
-    const int bytes = width(format);
+                 bool drain, Byte version) {
+    check_version(version);
+    const auto fmt = encoding(format);
+    const int bytes = fmt.bytes;
     if (paths.empty() || initial_ms < 1 || idle_ms < 1)
         throw std::invalid_argument("streams and finite positive timeouts required");
     std::map<Key, Receiver> streams;
@@ -236,12 +253,13 @@ py::dict receive(int fd, uint32_t run, const Paths &paths, const std::string &fo
     }
 
     uint64_t malformed = 0, foreign = 0, datagrams = 0;
+    uint64_t format_mismatches = 0, version_mismatches = 0;
     Clock::time_point first, last;
     Trace trace;
     {
         py::gil_scoped_release unlock;
         // One extra byte detects an oversized datagram even if recv truncates it.
-        std::array<Byte, max_bytes + 1> data;
+        std::array<Byte, max_datagram + 1> data;
         pollfd socket{fd, POLLIN, 0};
         auto deadline = Clock::now() + std::chrono::milliseconds(initial_ms);
         bool waiting = true;
@@ -269,19 +287,33 @@ py::dict receive(int fd, uint32_t run, const Paths &paths, const std::string &fo
             if (n < 0) throw std::system_error(errno, std::generic_category(), "recv");
             waiting = !drain;
             auto now = Clock::now();
-            if (size_t(n) <= header_size || data[0] != 1 ||
-                (n - header_size) % bytes || (n - header_size) / bytes > max_samples) {
+            if (size_t(n) < header_size || size_t(n) > max_datagram) {
                 ++malformed;
                 continue;
             }
-            const size_t count = (n - header_size) / bytes;
             const auto h = Header::read(data.data());
+            if (h.version != version) {
+                ++version_mismatches;
+                ++malformed;
+                continue;
+            }
+            // The run pins a single encoding, including on the very first packet.
+            if (h.format != fmt.id) {
+                ++format_mismatches;
+                ++malformed;
+                continue;
+            }
+            if (!h.count || h.count % fmt.group || (h.flags & ~upstream_loss) ||
+                size_t(n) != header_size + h.count * bytes) {
+                ++malformed;
+                continue;
+            }
             auto it = streams.find({h.rx, h.channel});
             if (h.run != run || it == streams.end()) {
                 ++foreign;
                 continue;
             }
-            if (h.first > UINT64_MAX - count || (expected && h.first + count > expected)) {
+            if (h.first > UINT64_MAX - h.count || (expected && h.first + h.count > expected)) {
                 ++malformed;
                 continue;
             }
@@ -289,7 +321,7 @@ py::dict receive(int fd, uint32_t run, const Paths &paths, const std::string &fo
             last = now;
             deadline = now + std::chrono::milliseconds(idle_ms);
             stamp(trace, h, now, trace_stride);
-            it->second.accept(h, data.data() + header_size, count, bytes);
+            it->second.accept(h, data.data() + header_size, bytes);
         }
         for (auto &[key, stream] : streams) {
             stream.flush(bytes, true);
@@ -301,6 +333,8 @@ py::dict receive(int fd, uint32_t run, const Paths &paths, const std::string &fo
         counters[py::cast(key)] = stream.report(expected);
     results["streams"] = counters;
     results["malformed"] = malformed;
+    results["format_mismatches"] = format_mismatches;
+    results["version_mismatches"] = version_mismatches;
     results["foreign"] = foreign;
     results["datagrams"] = datagrams;
     results["seconds"] = Seconds(last - first).count();
@@ -311,7 +345,7 @@ py::dict receive(int fd, uint32_t run, const Paths &paths, const std::string &fo
 // Expose the same codec to tests and offline benchmarks without opening a socket.
 py::bytes transcode(py::bytes input, const std::string &format, bool unpack) {
     const auto view = std::string_view(input);
-    const int bytes = width(format);
+    const int bytes = encoding(format).bytes;
     const size_t stride = unpack ? bytes : 4;
     if (view.size() % stride) throw std::invalid_argument("partial IQ pair");
     const size_t count = view.size() / stride;
@@ -324,6 +358,11 @@ py::bytes transcode(py::bytes input, const std::string &format, bool unpack) {
 }  // namespace pluto
 
 PYBIND11_MODULE(_stream, module) {
+    module.attr("WIRE_VERSION") = pluto::wire_version;
+    module.attr("HEADER_SIZE") = pluto::header_size;
+    module.def("max_samples", [](const std::string &format, size_t mtu) {
+        return pluto::max_samples(pluto::encoding(format), mtu);
+    });
     module.def("send", &pluto::send_streams);
     module.def("receive", &pluto::receive);
     module.def("transcode", &pluto::transcode);
