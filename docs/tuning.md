@@ -115,7 +115,41 @@ and `--strategy`. Then test CPU pinning, NIC rings, interrupt coalescing,
 offloads and busy polling individually on a dedicated host where supported.
 Keep the original settings for rollback. No script changes NIC or kernel settings.
 
-## First session with the Pluto+
+## Lab inventory
+
+The first SSH session was read-only. Other groups were using the board.
+We recorded the negotiated link speed and left the settings unchanged.
+Actual throughput and capture rates still need measurements in A7 and A8.
+
+| Component | Observed during inspection |
+|---|---|
+| Pluto+ silicon | Zynq-7020, two ARMv7 cores online (`0-1`), 1005 MiB RAM |
+| Firmware | `device-fw v0.37-dirty`, HDL `dev_prj_2018_r1-1763-ge5660-dirty` |
+| Kernel | `5.10.0-98725-g3eae70065be9-dirty`, built October 5, 2023 |
+| Ethernet | 1000 Mb/s negotiated, MTU 1500 |
+| Board tools | `ad9361-phy` and `cf-ad9361-lpc` present. IIO tools available. No `iperf3` found on PATH. |
+| Lab host | Ubuntu x86-64, two Xeon E5-2643 v3 sockets, 12 physical cores, 24 logical CPUs, two NUMA nodes, 62 GiB RAM |
+| Host toolchain | CMake 3.22.1, G++ 11.4, Git 2.34.1, Python 3.10.12, pip and `iperf3`. No `uv` or IIO command-line tools found on PATH. |
+
+The device tree reported `Analog Devices PlutoSDR Rev.C (Z7010/AD9363)`.
+The [Linux Zynq driver](https://github.com/torvalds/linux/blob/v5.10/arch/arm/mach-zynq/common.c#L108-L111)
+exposes a hardware-derived `soc_id`. The board returned `0x7` at
+`/sys/bus/soc/devices/soc0/soc_id`, which maps to 7Z020 in
+[AMD's device ID table](https://docs.amd.com/r/en-US/ug585-zynq-7000-SoC-TRM/Register-PSS_IDCODE-Details).
+The SoC ID identifies the processor/FPGA chip. It does not identify the RF
+chip, distinguish the two lab units or establish which firmware image the
+professor wants tested next.
+
+The lab host needs a user-local Python 3.11+ environment for this project.
+Build and test without the `sdr` extra first. The host has native libiio
+0.23, while the locked `sdr` extra selects pylibiio 1.0. Verify a compatible
+pair in isolation before A8. The home filesystem had about 25 GiB free
+during inspection. Confirm capture storage before starting long recordings.
+
+## Board test plan
+
+Use the following steps during a coordinated test window. Check the board
+identity again if the unit or image changes.
 
 1. **Inventory the exact image.** Get the board revision, image build ID,
    FPGA part and bitstream/device tree from the professor. Our target is
