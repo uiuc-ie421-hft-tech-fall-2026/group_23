@@ -72,7 +72,8 @@ more echo SNR than FM and 125 m range resolution at 2.4 MS/s (see
 
 ```sh
 uv run pluto-capture --uri ip:BOARD --lo 527 --rate 2.4 --gain 20 20 --refclk <source> --seconds 30 --out captures/atsc
-uv run --extra plot pluto-caf captures/atsc/run*_rx0_wb.sigmf-meta captures/atsc/run*_rx1_wb.sigmf-meta \
+R=$(ls -d captures/atsc/run* | tail -1)
+uv run --extra plot pluto-caf $R/rx0_ch000.sigmf-meta $R/rx1_ch000.sigmf-meta \
     --cpi 0.5 --max-doppler 400 --plot caf_atsc.png
 ```
 
