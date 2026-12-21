@@ -167,11 +167,19 @@ def write_recordings(outdir: Path, run: dict, stations: list[Station], receivers
     if channels:
         jobs += [(rx, ch, sc) for (rx, ch), sc in channel_scenes(run, stations, receivers, seed).items()]
     paths = []
+    # I1: one directory per run. Channel streams go in outdir with the FM run.json;
+    # wideband streams are a raw (v2) run of their own in outdir/wideband.
+    if channels:
+        sigmf_io.write_run(outdir, run)
+    if wideband:
+        sigmf_io.write_run(outdir / "wideband", runcfg.raw_run(
+            run["run_id"], run["center_frequency_hz"], run["input_sample_rate_hz"],
+            receivers=run.get("receivers")))
     for rx_id, ch, scene in jobs:
-        g = sigmf_io.global_meta(datatype="ci16_le", sample_rate=scene.sample_rate, run=run, rx_id=rx_id,
-                                 channel_id=ch, sample_bits=bits, device=device, recorder=rec,
-                                 hw="synthetic")
-        base = outdir / sigmf_io.stream_name(run["run_id"], rx_id, ch)
+        g = sigmf_io.global_meta(sample_rate=scene.sample_rate, run_id=run["run_id"], rx_id=rx_id,
+                                 channel_id=ch, source="synthetic", adc_bits=bits, recorder=rec,
+                                 hardware=device, hw="synthetic", generator=device["params"])
+        base = (outdir if ch is not None else outdir / "wideband") / sigmf_io.stream_name(rx_id, ch)
         total = int(round(seconds * scene.sample_rate))
         with sigmf_io.Writer(base, g, scene.center_hz) as w:
             for start in range(0, total, block):
@@ -205,7 +213,6 @@ def main(argv=None) -> None:
     stations += [parse_station(s) for s in a.station]
     echo = Echo(a.echo_delay_us * 1e-6, a.echo_doppler_hz, a.echo_db)
     a.out.mkdir(parents=True, exist_ok=True)
-    runcfg.save(run, a.out / f"run{run['run_id']}.json")
     for p in write_recordings(a.out, run, stations, default_receivers(run, echo), a.seconds,
                               a.wideband, a.channels or not a.wideband, seed=a.seed):
         print(p)

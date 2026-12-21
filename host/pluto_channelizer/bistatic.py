@@ -123,7 +123,7 @@ def load_pair(ref_path, surv_path) -> tuple[np.ndarray, np.ndarray, float, dict]
     from . import sigmf_io
     r, s = sigmf_io.read(ref_path), sigmf_io.read(surv_path)
     gr, gs = r.meta["global"], s.meta["global"]
-    for k in ("plutoch:run_id", "plutoch:channel_id", "core:sample_rate"):
+    for k in ("pluto:run_id", "pluto:channel_id", "core:sample_rate"):
         if gr.get(k) != gs.get(k):
             raise ValueError(f"recordings differ in {k}: {gr.get(k)} vs {gs.get(k)}")
     start = max(r.start_index, s.start_index)
@@ -133,7 +133,7 @@ def load_pair(ref_path, surv_path) -> tuple[np.ndarray, np.ndarray, float, dict]
     ref = r.samples[start - r.start_index:end - r.start_index]
     surv = s.samples[start - s.start_index:end - s.start_index]
     return ref, surv, gr["core:sample_rate"], {"start_index": start, "ref_gaps": r.gaps, "surv_gaps": s.gaps,
-                                                "frequency": r.meta["captures"][0].get("core:frequency")}
+                                                "frequency": r.frequency}
 
 
 def detections(c: CAF, **kw) -> list[dict]:
