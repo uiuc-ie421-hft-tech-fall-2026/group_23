@@ -1,0 +1,112 @@
+# Board session plan (remote, first access)
+
+An ordered checklist for the first session with a Pluto+, done over Zoom +
+SSH. Do the items in order: each one unblocks the next. Write answers into
+`docs/board.md` and measurements into `docs/tuning.md` as you go.
+Replace `BOARD` with the board's address (last seen at `10.30.200.22`) and
+`LABHOST` with the lab machine on the same LAN.
+
+## 0. Before the call (on your machine)
+
+```sh
+sudo xbps-install -S libiio libiio-tools iperf3     # Void; apt: libiio-utils iperf3
+uv sync --extra sdr --extra plot                    # pyadi-iio + matplotlib
+iio_info -u ip:BOARD | head                         # only works once we can reach the board
+```
+
+Ask first (see "Open questions" in `docs/board.md`): how we reach the board
+and the lab host, who can power-cycle it, whether we may touch U-Boot, and
+which board has the bad RX1.
+
+## 1. Identity and current state (5 min, read-only)
+
+```sh
+ssh root@BOARD 'cat /opt/VERSIONS; uname -r; devmem 0xf8000530; tr "\0" " " < /proc/device-tree/model; echo'
+iio_attr -u ip:BOARD -c ad9361-phy altvoltage0 frequency_available   # LO range
+uv run pluto-radar-capture --uri ip:BOARD --ssh-host BOARD --refclk <tcxo-40MHz|ext-10MHz> --probe-only > probe.json
+```
+
+`--probe-only` changes nothing. It saves identity, RF settings and every
+IIO attribute; commit `probe.json` under `board/`. Check that
+`PSS_IDCODE` is `0x23727093` (7020) and note whether this is the board
+with the bad RX1.
+
+## 2. Reach the FM band (A6a); needs the professor's OK
+
+If the LO range is still `[325000000 1 3800000000]`, the FM band is
+unreachable. On ADI Pluto firmware the usual 2R2T full-range setting is
+below. **Don't run it without Prof. Lariviere's go-ahead.** It changes
+U-Boot, needs a reboot, and a mistake needs someone on site. Note that
+`ad9364` mode would give 70 MHz but only one RX.
+
+```sh
+ssh root@BOARD 'fw_printenv attr_name attr_val compatible mode'   # record the current values first
+# then, only if he agrees:
+# fw_setenv attr_name compatible; fw_setenv attr_val ad9361; fw_setenv compatible ad9361; fw_setenv mode 2r2t; reboot
+```
+
+Record the before and after values and the new `frequency_available` in
+`docs/board.md`.
+
+**If the LO can't go below 325 MHz today:** use digital TV instead.
+Chicago's ATSC UHF stations (470–608 MHz) also transmit from Willis and
+Hancock, are continuous, and are wideband (6 MHz). A 2.4 MS/s slice is
+enough for CAF and gives better range resolution than FM. Capture at an
+ATSC channel centre and run `pluto-caf` on the wideband files directly
+(skip `pluto-narrow`).
+
+## 3. Link ceiling and throughput baseline (A7, A8: Oviyan's stream; run on LABHOST)
+
+```sh
+ssh root@BOARD 'iperf3 -s -D'                       # if iperf3 exists on the board
+iperf3 -c BOARD -t 10 ; iperf3 -c BOARD -t 10 -R    # host->board, board->host
+# raw sample throughput, 2 RX (4 scan elements), 1 MiB buffers; raise -s for longer runs
+iio_attr -u ip:BOARD -c ad9361-phy voltage0 sampling_frequency 10000000
+time iio_readdev -u ip:BOARD -b 1048576 -s 100000000 cf-ad9361-lpc voltage0 voltage1 voltage2 voltage3 > /dev/null
+```
+
+Bytes divided by wall time is the sustained rate. Repeat at 5/10/20 MS/s
+and with only voltage0/voltage1 (1 RX). Log each row in `docs/tuning.md`
+(the reported figure to beat is about 50 MB/s).
+
+## 4. RX health and coherence (before trusting any radar capture)
+
+```sh
+uv run pluto-radar-capture --uri ip:BOARD --lo 90.8 --rate 2.4 --gain 30 30 --seconds 2 --out captures/health
+```
+
+- Compare `level.rx0` and `level.rx1` in the output. Equal antennas
+  should give similar levels; a dead or noisy RX1 shows up here.
+- **Coherence:** if someone can put a splitter on one antenna into both RX,
+  the two channels should correlate at about 1 at zero lag, with a constant
+  phase across the file. Without a splitter, the direct path still
+  correlates strongly between two nearby antennas. Running `pluto-caf` with
+  `--taps 0` on the pair should show a big peak at 0 delay, 0 Hz.
+
+## 5. First passive-radar capture (C5)
+
+Start with WBEZ 91.5 MHz (Hancock, 5.7 kW). Tune 0.7 MHz below it so the
+station sits away from DC/LO leakage. Pick gains so `peak_dbfs` is about
+−10 to −6 dBFS on the stronger channel: the direct path must not clip.
+
+```sh
+uv run pluto-radar-capture --uri ip:BOARD --ssh-host BOARD --lo 90.8 --rate 2.4 --gain 30 30 \
+    --refclk <source> --seconds 30 --out captures/c5
+R=$(ls -d captures/c5/run* | grep -v _ | tail -1)     # the run directory pluto-radar-capture just wrote
+uv run pluto-narrow --station 91.5 $R/rx0_ch000.sigmf-meta $R/rx1_ch000.sigmf-meta   # writes ${R}_915/
+uv run --extra plot pluto-caf ${R}_915/rx0_ch000.sigmf-meta ${R}_915/rx1_ch000.sigmf-meta \
+    --cpi 1.0 --plot caf_c5.png
+```
+
+2 RX × 2.4 MS/s × 4 B = 19 MB/s, well inside the link. If
+`slow_buffers` is non-zero, samples were probably dropped; lower the rate
+or raise `--kernel-buffers`. Then check the time on
+flightradar24/ADS-B Exchange for arrivals near the site. A detection should
+sit at an excess range and Doppler that `pluto-geometry` can explain.
+
+## 6. Write down before hanging up
+
+- Answers to the open questions → `docs/board.md`.
+- Commands that worked, and the U-Boot values before and after → `docs/board.md`.
+- Throughput rows → `docs/tuning.md`.
+- Where the captures live on LABHOST (they're too big for git).

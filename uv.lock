@@ -759,6 +759,7 @@ plot = [
 ]
 sdr = [
     { name = "pyadi-iio" },
+    { name = "pylibiio" },
 ]
 
 [package.dev-dependencies]
@@ -772,6 +773,7 @@ requires-dist = [
     { name = "matplotlib", marker = "extra == 'plot'", specifier = ">=3.8" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pyadi-iio", marker = "extra == 'sdr'", specifier = ">=0.0.17" },
+    { name = "pylibiio", marker = "extra == 'sdr'", specifier = ">=0.25,<1" },
     { name = "scipy", specifier = ">=1.11" },
 ]
 provides-extras = ["sdr", "plot"]
@@ -816,11 +818,11 @@ wheels = [
 
 [[package]]
 name = "pylibiio"
-version = "1.0"
+version = "0.25"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/1d/dc/125e1c3fbf7c829974795fee636853ee41eb6d502ab3bed7dd47a45735bf/pylibiio-1.0.tar.gz", hash = "sha256:d4d443ae5b1f1ae47f439a0ef0a0e1d26c13c9f545dd75bc6a2a56211e260879", size = 16605, upload-time = "2026-10-07T14:23:08.578Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/43/27/ac30c489e86bd297111b09242b19aa05e470dfef8725a233346e9d67c642/pylibiio-0.25.tar.gz", hash = "sha256:f2615ab20093ec8ca87417f1e38dfdca1baa21a719328f4b27d28c99b1d23eb5", size = 14143, upload-time = "2023-08-10T14:03:16.994Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/47/53/dd67ac895c18c8e74c73c0a19d9999d6a60f49e8202c4d111711f6c6f673/pylibiio-1.0-py3-none-any.whl", hash = "sha256:a4ec4954b76be66656a1edce4839b9932f0b1fbeaccb0e2c0de78a0d594180d9", size = 14311, upload-time = "2026-10-07T14:23:07.495Z" },
+    { url = "https://files.pythonhosted.org/packages/68/a1/34bea2ef5bc4561e3c16506ff09ef157625771e7cb567e88711075c0b9a4/pylibiio-0.25-py3-none-any.whl", hash = "sha256:e49a0b317c9d4df100f4a2540e5aa6201222c3bd5495b296237e6598466afad1", size = 11490, upload-time = "2023-08-10T14:03:15.927Z" },
 ]
 
 [[package]]
