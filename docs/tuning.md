@@ -401,7 +401,24 @@ fewer write calls and fewer lost packets with batching and the extra
 thread. The Linux async losses were confined to startup. The Mac still
 lost packets throughout both modes. The comparison changes batching and
 thread placement together. Small trial counts and shared host scheduling
-limit the conclusions. Repeat on hft02 before selecting a writer there.
+limit the conclusions.
+
+### hft02 writer comparison · 2026-12-21
+
+The four 15-second trials from `writers-20261221-180619-662346` each
+verified 375,000,000 IQ pairs at 600 Mb/s of synthetic loopback payload.
+All four reported zero packet loss, socket drops, invalid packets and
+writes lasting at least 1 ms.
+
+| Run | Writer | Longest RX gap (ms) | Longest write (ms) | Peak ring (KiB) |
+|---:|---|---:|---:|---:|
+| 1 | Sync | 0.555 | 0.550 | — |
+| 2 | Async | 0.846 | 0.229 | 129.4 |
+| 3 | Async | 0.526 | 0.470 | 101.2 |
+| 4 | Sync | 0.553 | 0.315 | — |
+
+Neither writer dropped samples in this comparison. The earlier stalls
+did not recur, so these four trials alone cannot establish a winner.
 
 ## Results · 2026-12-20
 
@@ -472,6 +489,192 @@ buffer errors, CPU load and application gaps. First vary socket buffers
 and `--strategy`. Then test CPU pinning, NIC rings, interrupt coalescing,
 offloads and busy polling individually on a dedicated host where supported.
 Keep the original settings for rollback. No script changes NIC or kernel settings.
+
+## Pluto+ to hft02 over Ethernet
+
+These are receiver rates for single-stream, three-second TCP tests.
+The Pluto+ ran iperf3 3.22.2 as the client and hft02 ran 3.9 as the
+server. The first two rows come from the terminal summaries. The last
+four come from `pluto-tcp-h1fej6bt/results.csv`. Each run reported zero
+TCP retransmissions. All rates are observations from individual runs.
+
+| Sender CPU | Write size (KiB) | Method | Received (Mb/s) | CPU 0 busy | CPU 1 busy |
+|---:|---:|---|---:|---:|---:|
+| 0 | 64 | Normal | 553 | 100.0% | 1.0% |
+| 1 | 64 | Normal | 808 | 69.8% | 100.0% |
+| 1 | 128 | Normal | 823.16 | 71.2% | 100.0% |
+| 1 | 256 | Normal | 805.37 | 73.3% | 100.0% |
+| 1 | 16 | Zero-copy | 528.11 | 55.0% | 100.0% |
+| 1 | 128 | Zero-copy | 674.96 | 63.6% | 99.7% |
+
+At 64 KiB, throughput was 46% higher with the sender on CPU 1.
+At 128 KiB on CPU 1, iperf3 zero-copy reduced throughput by 18%.
+These tests bypass the ADC and IIO. The CPU affinity applies only to
+the test process. The best TCP result says nothing about continuity
+of radio samples. The reverse direction remains unmeasured.
+
+To reproduce the four automated TCP trials in an exclusive network
+window, run `sh /path/to/scripts/pluto_tcp_sweep.sh` on hft02 from
+the directory containing the verified lab `iperf3-armv7` executable.
+This separate tool expects the tested static iperf3 3.22.2 build
+(182,796 bytes, SHA-256 in the script) and host iperf3 3.9. It stages
+the client in tmpfs, leaves the radio idle, and uses a one-shot host
+server per run. The 64 KiB manual comparison used the same one-stream
+client with `-t 3 -b 0 -l 64K` and either `-A 0` or `-A 1`.
+
+### Fixed-rate IIO diagnostic
+
+Run `sh scripts/pluto_iio_check.sh` on hft02 or paste its contents into
+Guacamole. It uses Python 3, the installed libiio 0.x runtime and a
+known SSH host key. Results go into a fresh `pluto-iio-*` directory.
+
+* `CHECK` reads metadata only. At 04:45:49 UTC on December 22, both
+  sampling rates were 2,000,000 Hz, RF bandwidth was 1,920,000 Hz,
+  the LO was 1,574,919,998 Hz and the idle RX length was 262,144.
+* `GO` opens both RX streams for about one second of samples.
+* `BASELINE` runs 1, 2, 2, 1 RX in that order. Each trial excludes
+  its first refill and times at least five seconds of configured
+  samples. At length 262,144 this means 39 timed refills. Expected
+  aggregate payload at 2 MSPS is 8 MB/s for one RX and 16 MB/s for two.
+
+Coordinate exclusive access before either live mode. Opening a buffer
+temporarily activates streaming and selects scan elements. The script
+requests the observed buffer length, checks for idle buffers and other
+clients before each trial, and checks the idle state again afterward.
+It never writes RF parameters or forces a busy device idle. Leave the
+board alone if a check fails and coordinate with the other users.
+
+Only trials that pass the post-check are appended to `results.csv`.
+The first-buffer measurement includes buffer creation. Refill intervals
+include batching and host scheduling. Full reads alone cannot rule out
+ADC or DMA overflow. This test discards all IQ and measures delivery at
+one configured rate. A maximum sustained rate still needs a separate
+rate sweep and continuity evidence.
+
+## Live receive measurements · 2026-12-22 UTC
+
+The [timed captures](results/2026-12-22-iio.csv) used the lab image,
+262,144 samples per buffer, a 1,574,919,998 Hz LO and 7 MHz RF bandwidth.
+These rows are transcribed from the hft02 exports. Requested, PHY and
+stream rates matched, so the table keeps one rate field. All numbers
+refer to raw IQ delivered to the host through libiio, with disk writes
+disabled. One and two RX at 2 MSPS averaged 7.96 and 16.00 MB/s.
+
+| Configured MSPS/RX | Single RX delivered MSPS | Dual RX delivered MSPS/RX | Dual RX MB/s |
+|---:|---:|---:|---:|
+| 4 | 3.998 | 3.995 | 31.96 |
+| 6 | 6.005 | 5.991 | 47.93 |
+| 8 | 7.996 | 8.009 | 64.07 |
+| 10 | 9.299 | 7.714 | 61.71 |
+| 12.5 | 12.493 | 7.113 | 56.91 |
+
+The sweep used a fixed number of buffers representing at least three
+seconds of samples per configuration. Actual elapsed time varied. Values
+slightly above target can occur over a short measurement window with
+buffering. The 8 MSPS result did not consistently repeat. In the
+[nine FOCUS trials](results/2026-12-22-focus.csv), the median dual RX
+rates were 61.69, 63.54 and 60.89 MB/s at 8, 9 and 10 MSPS respectively.
+The 69.26 MB/s run coincided with higher CPU 1 use. This correlation
+motivates a controlled test. It does not establish causation.
+
+During [three PROFILE trials](results/2026-12-22-profile.csv) at 9 MSPS,
+the dominant IIOD worker accumulated 102–103 CPU ticks per observation
+interval, with CPU 0 reported at both endpoints. The dominant thread
+IDs differed between captures. All sampled Ethernet IRQs landed on CPU 0.
+`eth0` and `netrx` give CPU 0 / CPU 1 deltas. Each thread entry gives
+its ID, CPU ticks and first and last observed cores. The profile and
+focus CSVs contain rounded terminal summaries.
+
+### Reproduce the radio tests
+
+Use the interactive `scripts/pluto_iio_check.sh` runner from hft02.
+Reserve the shared board first. All modes below temporarily change
+shared RX/TX clocks and require the observed 2 MSPS configuration with
+7 MHz RX bandwidth, 18 MHz TX bandwidth, FIR enabled and idle buffers.
+They save `before.txt` on the host, check both clocks after each rate
+write, and verify the original snapshot after every trial.
+
+| Mode | Experiment |
+|---|---|
+| `SWEEP` | Dual then single RX at 4, 6, 8, 10 and 12.5 MSPS |
+| `FOCUS` | Three dual RX trials per rate at 8, 9 and 10 MSPS, rotating order |
+| `PROFILE` | Three dual RX trials at 9 MSPS with two thread and IRQ snapshots per trial |
+| `AFFINITY` | Eight matched dual RX tests at 9 and 10 MSPS using the temporary helper below |
+
+### IIOD worker affinity comparison
+
+**Hardware status.** The affinity comparison has been exercised with
+synthetic data and real scheduling calls on local Linux. There is no
+measured speedup on the shared board yet.
+
+1. On the Mac, from the repository root with Docker Desktop running,
+   build the static Linux ARMv7 helper and create a single pasteable file.
+   The build uses Alpine 3.23, GCC 15.2.0 and musl. A different compiler
+   may produce a different checksum. Packaging stops on a mismatch.
+   Review any toolchain or source change and verify the new binary before
+   deliberately updating the digest in the runner.
+
+   ```sh
+   sh scripts/build_affinity.sh
+   pbcopy < build/affinity/pluto-affinity.sh
+   ```
+
+2. During an exclusive window, paste on hft02 in a writable directory
+   and enter `AFFINITY`. Alternatively transfer the file to hft02 and
+   run `sh pluto-affinity.sh`. The wrapper uses Python 3, libiio 0.x,
+   and the existing known SSH host key. For a source checkout on hft02,
+   the unbundled script can instead read `iio-affinity-armv7` from the
+   current directory. No compiler or Docker access is needed on hft02.
+3. Inspect `results.csv`, `comparison.csv`, and `trial-*.txt` in the
+   printed host directory. At 9 MSPS the order is auto, CPU 1, CPU 1,
+   auto. At 10 MSPS the order is reversed. Each configuration has two
+   repetitions. Compare median IQ payload at the same rate. The percent
+   change is 100 × (median / automatic median − 1). Also inspect maximum
+   refill interval and the count above 1.5 times the nominal interval.
+   CPU percentages cover the wider selection and capture window.
+
+The runner verifies the helper's SHA-256 on both machines, stages it
+in a private tmpfs directory, and removes it on shell exit. The helper
+snapshots existing IIOD threads before opening the buffer. It selects
+only a new non-leader thread with at least 0.1 CPU seconds over a
+half-second interval and over twice the runner-up's ticks. It checks
+the daemon, thread ID and start time and requires the original CPU
+mask to be exactly 0–1. Both arms use the same selection procedure.
+Only the CPU 1 arm changes the worker mask. IRQ settings stay unchanged.
+See the Linux [affinity API](https://man7.org/linux/man-pages/man2/sched_setaffinity.2.html)
+and [thread counters](https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html).
+
+After selection, the client drains eight additional blocks, takes a
+reference timestamp on the next refill, then times three seconds' worth
+of samples. It keeps draining until the helper verifies the trial mask
+and the original mask is restored. The helper has a 12-second guard
+timeout. It attempts recovery on disconnect and catchable termination
+signals. The server shell independently handles rate recovery. No
+process restart, persistent installation or IRQ changes are involved.
+
+**If a run stops**, inspect the last trial log and the reported error.
+Do not retry an unverified restore or force a busy buffer idle. Coordinate
+with the board owner and compare the RX/TX clocks, FIR, LO, RF bandwidths
+and clock paths with `before.txt`. Verify the original worker's identity
+and allowed CPUs if it still exists. Never act on an old thread ID alone.
+A hard kill, board failure, worker exit or another user taking a buffer
+can prevent verification. Partial runs retain completed rows only.
+Short timed captures do not prove lossless operation.
+
+### Local tests without the board
+
+Run `python -m pytest -q tests/test_iio_check.py tests/test_affinity_linux.py`
+with the project's dependencies. The harness substitutes local files,
+a mock libiio and a local shell for SSH. Linux scheduler tests use a
+disposable child and require CPUs 0 and 1. On Linux with ARMv7 execution
+support and the generated bundle alongside the helper, repeat with
+`PLUTO_TEST_ARM_HELPER="$PWD/build/affinity/iio-affinity-armv7"` set.
+The packaged integration test runs the helper against a local worker.
+Synthetic deltas in these checks validate arithmetic only.
+For the full suite use the repository lock (`uv sync --locked --extra sdr
+--extra plot`). The emulator tests passed with pyadi-iio 0.0.21 and
+pylibiio 1.0. The older pyadi-iio 0.0.17 lacks the context manager used
+by the existing capture harness. The on-host sweep uses libiio directly.
 
 ## First session with the Pluto+
 
