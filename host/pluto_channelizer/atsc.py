@@ -233,6 +233,7 @@ def demodulate(x: np.ndarray, fs: float, pilot_hz: float, pre: int = 32, post: i
     capture sample t0 + j*T.
     """
     k = int(np.ceil(2.5 * RS / fs))
+    x = channel_filter(x, fs, pilot_hz)                         # neighbours below the pilot would fold in at Re{}
     slow = slow_phase(x, fs, pilot_hz)
     a = _baseband_real(x, fs, pilot_hz, slow, k)
     sps = fs * k / RS
