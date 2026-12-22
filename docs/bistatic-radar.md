@@ -381,6 +381,22 @@ interleaved Viterbi decoders), then RS(207,187), then re-encode. That's
 the next step if real captures land below 25 dB. Between it and a 40 dB
 target, a residual 3–10 dB can also come from batched ECA.
 
+**Checked on real data (2026-12-22, `scripts/tv_standard.py` on hft02):
+RF 23 is ATSC 1.0.** Scores are the mean of the sync-repeat ratios; noise
+alone gives about 1.
+
+| Capture | Channel | RX1 | RX2 | OFDM lags |
+|---|---|---|---|---|
+| first (527 MHz, 2.4 MS/s) | RF 23 | 9.1 | 8.6 | 0.6–1.2 (nothing) |
+| edge (530 MHz, 8 MS/s) | RF 23, lower 4 MHz | 7.9 | 4.8 | ~1 |
+| edge (530 MHz, 8 MS/s) | RF 24 | 4.1 | 4.7 | ~1 |
+
+RF 24's pilot was found at +309.404 kHz against 309.441 nominal, 46–48 dB
+above its surroundings, with the mirror image at noise level (9–11 dB). So
+the spectrum isn't inverted, and the combined station and board frequency
+error is about −37 Hz (−0.07 ppm). Neither capture had RF 23's own pilot
+in view.
+
 On a real capture, run `scripts/atsc_reference.py <run_dir> --rx 1
 --channel 23`. It needs the full channel in view: `--lo 527 --rate 8
 --bw 7`. The 2.4 MS/s first capture is too narrow.
