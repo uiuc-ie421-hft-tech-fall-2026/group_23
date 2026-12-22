@@ -506,3 +506,52 @@ The board has one LO, so ADS-B and the TV/FM radar capture alternate: a
 short 1090 capture right before and after each radar capture brackets the
 aircraft. That's good enough at about 75 m/s, given ~1 s position updates
 and a few seconds of gap.
+
+## C9. Tracking equalizer and what the real RF 23 channel looks like (2026-12-22)
+
+**Built** (`atsc.demodulate_adaptive` / `reconstruct_adaptive`, C++ kernel `native/vsb_eq.cpp`,
+compiled with g++ on first use):
+- Symbol timing comes from the field-sync peaks (`field_timing`), using the longest gap-free run.
+- At each field sync: a least-squares FFE+DFE fit on the 704 known symbols (PN511/PN63, checked
+  against the A/53 sequence). Then per-symbol LMS up to the next field sync. Unreliable
+  decisions are fed back soft and don't update the taps.
+- A second, time-reversed pass also runs; each segment keeps the better direction.
+- Segments whose decision MSE says the equalizer lost lock are left out of the reference.
+- `scripts/atsc_reference.py` uses it by default (`--method block` for the old one).
+
+**Synthetic results:**
+- Static echoes, 25 dB SNR: SER 0, ECA cancellation 46 dB.
+- 3 echoes fading at 1–3 Hz: SER 0, 31 dB.
+- 0.6 echo fading at 25 Hz: SER 0.2%. Its cancellation is 17 dB, limited by 5 ms ECA batches.
+- With true symbols fed back, it follows 25 Hz fading perfectly, so the remaining failures are
+  decision-error propagation.
+
+**Real capture** (`run1797927170`, RX2, 8 MS/s): `scripts/atsc_probe.py` matched-filters the
+field syncs, so it needs no symbol timing. Findings:
+- Field syncs are clean. Peak/median is 9.4, the clock is +0.47 ppm, and field timing is smooth
+  to about 1 sample.
+- The channel is nearly static but severe: echoes at +0.62 / +2.38 / +2.75 / +4.12 µs, at
+  −4.5 / −2 / −5 / −3 dB, with phases steady to about ±5° from field to field. The earlier
+  "timing wander" was segment-sync folding hopping between these near-equal paths.
+- **The samples break at about 1.01 s into this capture** (field syncs stop lining up). The old
+  runs started at `--offset 1.0`, right on top of it. Check `atsc_probe` before using a window.
+- `atsc_probe --fit` gives the best any linear FFE+DFE can do on the known field-sync symbols
+  (pooled LS, DFE fed the truth, holdout on alternate fields):
+
+  | FFE (T/2) / DFE taps | 32/0 | 64/64 | 128/128 | 256/256 |
+  |---|---|---|---|---|
+  | holdout EVM | −0.9 dB | −5.4 dB | −6.3 dB | −8.3 dB |
+
+  Synthetic with the same echoes gives −22 dB at 25 dB SNR and −12 dB at 10 dB SNR. Decisions
+  need about −20 dB.
+
+**So on this capture, the limit is the signal, not the equalizer.** Its per-symbol quality is
+below 10 dB SNR equivalent, plus a long diffuse tail; bigger equalizers keep helping slowly.
+Decision-directed reconstruction (with any equalizer) can't work until reception improves by
+about 12 dB or more. Options, cheapest first:
+- Gain sweep (`scripts/gain_sweep.py`).
+- An outdoor or directional UHF antenna pointed at the RF 23 transmitter, or an LNA.
+- Another ATSC 1.0 station with a cleaner path.
+- Trellis + RS decoding (worth several dB, but a big job).
+
+Until then, the other antenna stays the reference for ATSC.
