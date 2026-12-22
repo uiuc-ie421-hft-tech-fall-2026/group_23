@@ -397,6 +397,36 @@ the spectrum isn't inverted, and the combined station and board frequency
 error is about −37 Hz (−0.07 ppm). Neither capture had RF 23's own pilot
 in view.
 
+**First real reconstruction attempt (2026-12-22, run1797927170).** This was
+RX2 only, 3 s at 8 MS/s, gain 40, at 527 MHz.
+
+- The capture was good: one slow buffer at the very end, peak −16 dBFS,
+  pilot 6.7 Hz from nominal and 44–49 dB above its surroundings. The board
+  was restored afterwards, gain mode included.
+- Demodulation failed: timing residual 1.5 samples, EVM −16.7 dB,
+  coherence 0.04, cancellation 0.6 dB. `scripts/atsc_debug.py` shows why:
+  - The spectrum inside RF 23 swings by about 6 dB from one 0.5 MHz
+    segment to the next: strong multipath. RF 22 and RF 24 arrive about as
+    strong as RF 23 (power "outside" the channel edges is −5 to −6 dB).
+  - The channel changes within tens of milliseconds. The pilot phase
+    wanders 68° rms over 0.2 s (0.6° on synthetic data). Per-chunk sync
+    timing moves smoothly by about ±1 symbol, with a period of about
+    30 ms. The clock can't do that, since the pilot frequency is stable
+    to about 10 Hz. It looks like paths of similar strength fading
+    against each other, from something moving near the antenna (fans?).
+    This matches the 0.5–28 Hz lines in `coherence_check`.
+  - The sync stands only 5.4σ above noise (21σ synthetic). The soft
+    symbols form one Gaussian blob instead of 8 levels: an equalizer solved
+    once per 0.2 s can't follow the channel.
+- Neighbouring channels fold in when the real part is taken, which on
+  synthetic data costs 10 dB EVM. `demodulate` now filters to the
+  channel first.
+
+Next: an adaptive equalizer. A decision-directed LMS/DFE at the symbol
+rate, re-trained on every field sync (the 511-symbol PN every 24.2 ms),
+with per-segment timing and carrier tracking, which is what real ATSC
+receivers do. Also find out what's moving near the antennas.
+
 On a real capture, run `scripts/atsc_reference.py <run_dir> --rx 1
 --channel 23`. It needs the full channel in view: `--lo 527 --rate 8
 --bw 7`. The 2.4 MS/s first capture is too narrow.
