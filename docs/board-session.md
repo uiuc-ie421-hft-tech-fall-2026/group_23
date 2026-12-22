@@ -209,7 +209,7 @@ Anticipated problems, with what's in place for each:
 ## ADS-B ground truth (works on the current firmware)
 
 ```sh
-uv run pluto-capture --lo 1090 --rate 6 --bw 6 --gain 50 50 --rx 2 --ram --seconds 10 --out $C/adsb
+uv run pluto-radar-capture --lo 1090 --rate 6 --bw 6 --gain 50 50 --rx 2 --ram --seconds 10 --out $C/adsb
 uv run python scripts/adsb_decode.py $(ls -d $C/adsb/run* | tail -1) --rx-site LAT,LON,H --station WCIU-TV --json $C/adsb/latest.json
 ```
 
@@ -223,7 +223,7 @@ uv run python scripts/adsb_decode.py $(ls -d $C/adsb/run* | tail -1) --rx-site L
 ## After the new SD image: FM
 
 1. **Confirm the range.**
-   `uv run pluto-capture --probe-only | grep -A1 frequency_available`
+   `uv run pluto-radar-capture --probe-only | grep -A1 frequency_available`
    should now start at 70 MHz or lower (it was 325 MHz).
 2. **Antennas.** FM needs roughly 75 cm elements. With regeneration
    (C7), one FM antenna on RX2 is enough.
@@ -232,7 +232,7 @@ uv run python scripts/adsb_decode.py $(ls -d $C/adsb/run* | tail -1) --rx-site L
    rms, peak and noise floor per gain, recommends the highest gain before
    clipping or intermodulation, and restores the board.
 4. **Capture**, 0.7 MHz off the station to keep the DC spur out of it:
-   `uv run pluto-capture --lo <station-0.7> --rate 2.4 --gain <g> <g> --rx 2 --ram --seconds 30 --out $C/fm`.
+   `uv run pluto-radar-capture --lo <station-0.7> --rate 2.4 --gain <g> <g> --rx 2 --ram --seconds 30 --out $C/fm`.
 5. **Narrow:** `uv run pluto-narrow --station <MHz> $C/fm/run*/rx1_ch000.sigmf-meta`.
 6. **Reference and cancellation:**
    `uv run python scripts/fm_reference.py <narrowed dir>`. Aim for 30+ dB

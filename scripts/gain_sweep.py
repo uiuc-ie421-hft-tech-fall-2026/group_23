@@ -13,7 +13,7 @@ import argparse
 
 import numpy as np
 
-from pluto_channelizer import capture
+from pluto_channelizer import radar_capture as capture
 
 
 def analyse(x: np.ndarray, nfft: int = 4096) -> dict:

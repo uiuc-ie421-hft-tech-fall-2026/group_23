@@ -203,5 +203,5 @@ So a **reboot** of the board will very likely unlock FM, with no new SD
 image needed. This is untested. The board is shared (the GPS group, the
 team) and gets its address by DHCP, so a reboot needs agreement first, and
 someone should check the board's IP afterwards. After a reboot, verify with
-`pluto-capture --probe-only | grep -A1 frequency_available` (expect
+`pluto-radar-capture --probe-only | grep -A1 frequency_available` (expect
 `[70000000 1 6000000000]`) and check dmesg for `(ad9361)`.

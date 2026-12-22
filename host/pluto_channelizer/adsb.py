@@ -7,7 +7,7 @@ Signal: pulse-position modulation at 1 Mbit/s. An 8 us preamble (pulses at 0, 1,
 4.5 us) is followed by 112 bits (DF17/18), each a 0.5 us pulse in the first ('1') or
 second ('0') half of its microsecond. The last 24 bits are a CRC parity over the rest.
 
-Capture: pluto-capture --lo 1090 --rate 6 --bw 6 --rx 1|2. Any rate is resampled to 4 MS/s,
+Capture: pluto-radar-capture --lo 1090 --rate 6 --bw 6 --rx 1|2. Any rate is resampled to 4 MS/s,
 but the 0.5 us pulses need bandwidth: on synthetic data 6 MS/s decodes 97% of messages at
 10 dB SNR, 4 MS/s 51%, and 2 MS/s none (a 1 MHz filter erases the alternating preamble).
 """
