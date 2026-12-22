@@ -268,6 +268,47 @@ Before the next capture:
 We restored the board to the other group's LO and rate afterwards
 (1574.919998 MHz, 2 MS/s). Its gain mode was not restored.
 
+### Follow-up the same night (remote only)
+
+`scripts/coherence_check.py` on all 10 s fitted the complex gain g between
+channels in 1 ms blocks:
+
+- **The receivers are in sync.** The phase between RX1 and RX2 rotates at
+  −0.001 Hz, with 4° rms wander over 10 s, and |g| varies by 8%. The
+  earlier "~3 Hz drift" was a small fluctuation (a line in g's spectrum),
+  not a frequency offset. Shared LO and clock behave as expected.
+- **The antennas see different signals.** Coherence is 0.49 in every
+  block (5–95%: 0.43–0.53). Best cancellation on 0.25 s, against the
+  40+ dB needed:
+
+  | ECA variant | dB removed |
+  |---|---|
+  | causal 32 taps, one solve | 3.7 |
+  | causal 32, 1 ms batches | 4.4 |
+  | two-sided −16..+47 taps | 6.4 |
+  | two-sided, 10 ms batches | **8.1** |
+  | + Doppler taps ±3, ±6 Hz | 6.1 |
+  | + Doppler taps ±120 Hz | 5.5 |
+  | swapped roles (RX2 as ref) | 5.2 |
+
+  Two-sided taps help, so part of the surveillance signal arrives *before*
+  the reference's main path.
+- **Spectrum** (`scripts/spectrum.py`, 1 s at 8 MS/s centred at 530 MHz):
+  - RX1 is about 18 dB below RX2 across 526–534 MHz.
+  - RF 24 (530–536) is occupied too, so there's no empty band in view.
+    The guard dip at 530 MHz shows both inputs at least ~12 dB above
+    their floor, so RX1's noise isn't what limits coherence.
+  - RX1 has narrow extra lines at about **526.96, 527.41 and
+    528.76 MHz** that RX2 doesn't have. That's local interference on
+    RX1's antenna or cable, and two of the three sit inside the 2.4 MS/s
+    capture.
+
+Conclusion: the radio is fine. The two antennas aren't seeing the same
+TV signal: different antenna type, polarisation or placement, with RX1
+also picking up local interference. Next steps need someone in the lab:
+identify the antennas, give the reference a clean view of Willis, or
+split one antenna into both inputs to confirm |ρ| ≈ 1.
+
 ## C4 public datasets (Dec 2026)
 
 Nothing usable was found:
