@@ -18,6 +18,7 @@ pluto-bench = "pluto_channelizer.benchmark:main"
 pluto-capture = "pluto_channelizer.capture:main"
 pluto-synth = "pluto_channelizer.synth:main"
 pluto-recv = "pluto_channelizer.receiver:main"
+pluto-caf = "pluto_channelizer.caf_cli:main"
 pluto-fake-send = "pluto_channelizer.sender:main"
 
 [dependency-groups]

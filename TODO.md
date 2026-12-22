@@ -73,9 +73,7 @@ Nearly all of it runs in simulation against `pfb.py`.
 Goal: detect aircraft using FM broadcast as the illuminator. Starts in MATLAB
 on synthetic data.
 
-- [ ] C1. Run the MATLAB Radar Toolbox bistatic example
-- [ ] C2. Model the Chicago geometry: stations on Willis/Hancock, receiver site, O'Hare/Midway approaches
-- [ ] C3. Cross-ambiguity function + direct-path cancellation on synthetic data, at the channel rate from I2
+- [ ] C2. Model the Chicago geometry: stations on Willis/Hancock, receiver site, O'Hare/Midway approaches (needs the receiver site; use `radarScenario` + `bistaticFreeSpacePath`)
 - [ ] C4. Find public FM passive-radar datasets to test C3 on real signals before we have the board
 - [ ] C5. **board** Two-channel (ref + surveillance) capture of one station at ~1–2.5 MSPS with stock firmware (needs a board with working RX1 + RX2, FM antennas left connected, and A6a)
 - [ ] C6. **board** Cross-ambiguity function on real captures
@@ -91,3 +89,6 @@ on synthetic data.
 - [x] B3. Pick fs and M (power of 2) so the bins line up with the 200 kHz FM grid; publish as I2
 - [x] B4. Fixed-point Python model of the PFB matching the planned HDL bit widths
 - [x] B6. HDL PFB + channel select, simulated bit-exact against the fixed-point model; DSP48/BRAM count vs 220/140
+- [x] C1. Radar Toolbox bistatic TX/RX/target example run headless (`matlab/bistatic/c1_toolbox_example.m`)
+- [x] C3. ECA + CAF in MATLAB (`eca.m`, `caf_batches.m`, `read_sigmf_stream.m`), matching the Python reference cell for cell (`tests/test_matlab.py`)
+- [x] C3 (Python). ECA + CAF + CFAR reference with `pluto-caf` CLI, tested on synthetic echoes (`docs/bistatic-radar.md`)

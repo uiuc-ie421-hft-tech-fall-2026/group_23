@@ -29,13 +29,28 @@ class Station:
     level_dbfs: float = -12.0
     audio_hz: tuple[float, ...] = (1000.0, 3100.0)
     deviation_hz: float = 75e3
+    audio_phase: tuple[float, ...] = ()   # per tone, radians; default 0
+    audio_amp: tuple[float, ...] = ()     # per tone, fraction of deviation; default 1/n each
+
+    @classmethod
+    def noise_like(cls, freq_hz: int, level_dbfs: float = -12.0, tones: int = 48, seed: int = 0,
+                   deviation_hz: float = 75e3) -> "Station":
+        """Program-like audio: many random tones in 30 Hz-15 kHz at 0.35 RMS of full
+        deviation (dense program material), so the ambiguity function has no periodic
+        sidelobes and a realistic ~2-sample delay main lobe at 400 kS/s."""
+        rng = np.random.default_rng([seed, freq_hz])
+        f = rng.uniform(30, 15e3, tones)
+        amp = (0.35 * np.sqrt(2 / tones),) * tones
+        return cls(freq_hz, level_dbfs, tuple(f), deviation_hz, tuple(rng.uniform(0, 2 * np.pi, tones)), amp)
 
     def baseband(self, t: np.ndarray, offset_hz: float) -> np.ndarray:
-        """FM with sinusoidal audio, |m| <= 1, at offset_hz from centre."""
-        w = 1.0 / len(self.audio_hz)
+        """FM with m(t) = sum of amp*sin(2 pi fa t + phi) at offset_hz from centre."""
+        n = len(self.audio_hz)
+        phis = self.audio_phase or (0.0,) * n
+        amps = self.audio_amp or (1.0 / n,) * n
         phase = 2 * np.pi * offset_hz * t
-        for fa in self.audio_hz:
-            phase += w * self.deviation_hz / fa * (1 - np.cos(2 * np.pi * fa * t))
+        for fa, phi, w in zip(self.audio_hz, phis, amps):
+            phase += w * self.deviation_hz / fa * (np.cos(phi) - np.cos(2 * np.pi * fa * t + phi))
         return 10 ** (self.level_dbfs / 20) * np.exp(1j * phase)
 
 
@@ -170,7 +185,7 @@ def main(argv=None) -> None:
     a = ap.parse_args(argv)
 
     run = runcfg.load(a.run) if a.run else runcfg.make_run(1, 98_100_000, [99_100_000, 97_100_000])
-    stations = [Station(c["center_frequency_hz"]) for c in run["selected_channels"]]
+    stations = [Station.noise_like(c["center_frequency_hz"], seed=a.seed) for c in run["selected_channels"]]
     stations += [parse_station(s) for s in a.station]
     echo = Echo(a.echo_delay_us * 1e-6, a.echo_doppler_hz, a.echo_db)
     a.out.mkdir(parents=True, exist_ok=True)
