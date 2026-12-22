@@ -81,3 +81,24 @@ def test_channel_filter_removes_neighbour():
     y = atsc.channel_filter(x + tone, FS, PILOT)
     resid = y - atsc.channel_filter(x, FS, PILOT)
     assert np.mean(abs(resid) ** 2) < 1e-4 * np.mean(abs(tone) ** 2)
+
+
+def test_field_sync_pn511_matches_standard_head():
+    # A/53 Table 4.2 / GNU Radio atsc_pnXXX: PN511 begins 0000 0001 0111 1111 1100 1010
+    bits = (atsc.PN511[:24] > 0).astype(int)
+    assert "".join(map(str, bits)) == "000000010111111111001010"
+    assert len(atsc.PN511) == 511 and abs(atsc.PN511.sum()) == 5   # m-sequence: 256 ones, 255 zeros
+
+
+def test_adaptive_equalizer_tracks_fading_echo():
+    fs = 8e6
+    ech = ((0.3e-6, 3, 0.6), (2e-6, -2, 0.4), (8e-6, 1, 0.25))     # strong, slowly fading multipath
+    x, sym = atsc.channel_capture(1000, fs, -2.69e6, snr_db=25, echoes=ech, clock_ppm=1.0)
+    pil = atsc.find_pilot(x, fs, -2.69e6)
+    _, dec, info = atsc.demodulate_adaptive(x, fs, pil)
+    assert info["field_sync_contrast"] > 20
+    assert info["decided_fraction"] > 0.8
+    idx = np.flatnonzero(info["decided"])
+    idx = idx[idx < len(sym) - 3 * atsc.SEG]
+    sers = [np.mean(dec[idx] != sym[o + idx]) for o in range(0, 3 * atsc.SEG)]
+    assert min(sers) < 0.01
