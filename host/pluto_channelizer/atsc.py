@@ -705,3 +705,50 @@ def field_timing(x: np.ndarray, fs: float, pilot_hz: float, tol: float = 3.0, mi
     return {"t0": t0, "T": float(T), "resid": pos[sl] - np.polyval(fit, idx[sl]), "fields": j - i,
             "gap_after_s": float(pos[j - 1] / fs + FIELD * SEG / RS) if j < len(pos) else None,
             "contrast": p["contrast"]}
+
+
+def field_sync_fit(x: np.ndarray, fs: float, pilot_hz: float,
+                   configs=((32, 16, 0), (64, 24, 64), (128, 100, 128), (256, 160, 256), (384, 200, 384))):
+    """How well can ANY linear FFE+DFE explain the received field syncs? For each (nf, centre, nb),
+    one LS fit pooled over all field syncs (the channel is ~static), with the DFE fed the known
+    symbols. Returns [(nf, centre, nb, evm_db_fit, evm_db_holdout)], holdout = every other field.
+    If EVM stays poor as the equalizer grows, the limit is noise/interference, not the model."""
+    y, k, _ = _front_end(x, fs, pilot_hz)
+    ft = field_timing(x, fs, pilot_hz)
+    if ft is None:
+        return []
+    t0k, Tk = ft["t0"] * k, ft["T"] * k
+    nsym = min(int((len(y) - t0k - 4 * fs * k / RS) // Tk), ft["fields"] * FIELD * SEG)
+    ntap = int(fs * k / 200) | 1
+    y = y - signal.fftconvolve(y, np.ones(ntap) / ntap, mode="same")
+    u = _cubic(y, t0k + np.arange(2 * nsym) * Tk / 2)
+    u = u / np.sqrt(np.mean(np.abs(u) ** 2) / 21.0)
+    kval = np.zeros(nsym)
+    starts = list(range(0, nsym - SEG, FIELD * SEG))
+    for b in starts:
+        sr = u[2 * b:2 * (b + SEG):2]
+        sgn = 1.0 if np.real(np.dot(sr[578:641], PN63) * np.conj(np.dot(sr[515:578], PN63))) >= 0 else -1.0
+        kval[b:b + FS_KNOWN] = np.concatenate([SYNC, PN511, PN63, sgn * PN63, PN63])
+    out = []
+    for nf, centre, nb in configs:
+        rows_fit, rows_hold = [], []
+        for n, b in enumerate(starts):
+            r = np.arange(b + max(nb, 4), b + FS_KNOWN)
+            r = r[(2 * r - centre >= 0) & (2 * r - centre + nf <= len(u))]
+            (rows_fit if n % 2 == 0 else rows_hold).append(r)
+        rf = np.concatenate(rows_fit)
+        rh = np.concatenate(rows_hold) if rows_hold else rf
+        def design(rows):
+            V = _windows(u, rows, nf, centre)
+            cols = [V.real, -V.imag]
+            if nb:
+                cols.append(-np.stack([kval[rows - m] for m in range(1, nb + 1)], 1))
+            return np.concatenate(cols, 1)
+        X = design(rf)
+        G = X.T @ X
+        G += 1e-3 * np.trace(G) / len(G) * np.eye(len(G))
+        w = np.linalg.solve(G, X.T @ kval[rf])
+        e_fit = np.mean((kval[rf] - X @ w) ** 2)
+        e_hold = np.mean((kval[rh] - design(rh) @ w) ** 2)
+        out.append((nf, centre, nb, float(10 * np.log10(e_fit / 21)), float(10 * np.log10(e_hold / 21))))
+    return out
