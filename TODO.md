@@ -27,15 +27,28 @@ the real piece arrives.
 Goal: move as many samples per second as possible from the Pluto+ to the host
 with no drops and low latency. Needs no PL changes.
 
-- [ ] A1. Synthetic IQ generator that writes SigMF (I1): tones and FM-modulated channels at chosen offsets; shared test input for B and C
-- [ ] A2. Host receiver for the I3 stream with drop/latency counters, tested against a fake UDP sender on the host
+- [x] A1. Synthetic IQ generator that writes SigMF (I1): tones and FM-modulated channels at chosen offsets; shared test input for B and C
+- [x] A2. Host receiver for the I3 stream with drop/latency counters, tested against a fake UDP sender on the host
 - [ ] A3. Host-side tuning with the fake sender over a real NIC (NIC rings, coalescing, CPU isolation, busy-poll); log in `docs/tuning.md`
-- [ ] A4. Capture tool (pyadi-iio → SigMF) with an overflow counter, written now against the pyadi-iio API
-- [ ] A5. Research Pluto+ firmware for the 7020 and the `iiod` data path; list candidate board-side knobs
-- [ ] A6. **board** Get the Pluto+ on the network; record firmware version and confirm it reports a Zynq-7020
+  - [x] Compare receiver warm-up, CPU placement, packet size and socket buffers on hft02 loopback
+  - [x] Measure trace allocation with and without SigMF recording and log the 18 trials in `docs/tuning.md`
+  - [x] Preallocate bounded TX/RX timestamp storage and test trace coverage, gaps and saved IQ
+  - [x] Repeat the five-second recording test on hft02 with dynamic sizing, then check longer runs
+  - [x] Measure synchronous write stalls and implement a bounded asynchronous SigMF writer with regression tests
+  - [x] Compare sync and async recording on hft02 with `scripts/compare_writers.sh`
+- [x] A4. Capture tool (pyadi-iio → SigMF) with an overflow counter, written now against the pyadi-iio API
+- [x] A5. Research Pluto+ firmware for the 7020 and the `iiod` data path; list candidate board-side knobs
+- [x] A6. **board** Get the Pluto+ on the network; record firmware version and confirm it reports a Zynq-7020
 - [ ] A7. **board** `iperf3` to/from the Pluto+ to find the raw link ceiling
+  - [x] Measure Pluto+ → hft02 TCP with different sender CPUs, block sizes and zero-copy
 - [ ] A8. **board** Baseline max sustained MSPS with stock firmware, 1 RX and 2 RX
+  - [x] Verify hft02 can read the PHY and ADC stream settings through libiio without opening an RX buffer
+  - [x] Measure 1 and 2 RX at 2 MSPS, sweep 4–12.5 MSPS and repeat dual RX at 8–10 MSPS
+  - [ ] Check continuity and sustained performance over longer runs
 - [ ] A9. **board** Board-side tuning one knob at a time: IIO buffers, MTU 9000, IRQ affinity, sample packing
+  - [x] Profile active IIOD workers and Ethernet interrupts during three dual RX transfers
+  - [x] Build and test temporary per-worker CPU affinity and automatic comparisons locally
+  - [x] Compare default scheduling and CPU 1 on hardware in an exclusive window
 - [ ] A10. **board** Custom zero-copy streamer on the ARM in place of `iiod` (if A9 hits a wall)
 - [ ] A11. **board** End-to-end test with the real channelizer bitstream (**needs B8**)
 

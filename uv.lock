@@ -763,6 +763,7 @@ sdr = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "pybind11" },
     { name = "pytest" },
 ]
 
@@ -776,7 +777,10 @@ requires-dist = [
 provides-extras = ["sdr", "plot"]
 
 [package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8" }]
+dev = [
+    { name = "pybind11", specifier = ">=2.13" },
+    { name = "pytest", specifier = ">=8" },
+]
 
 [[package]]
 name = "pyadi-iio"
@@ -790,6 +794,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/15/af/061af42c2d016c974f67226b90f4ab92319fdeab12e345da72168da66e74/pyadi_iio-0.0.21.tar.gz", hash = "sha256:6714b52b1bb23e0200d3462fba09510b840837206d9ffc603f7249dc0cf4b992", size = 137248, upload-time = "2026-05-26T18:38:53.251Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/1c/bb/f3e30d6056cc0a0d2966c3add571a31a057d1e516b236280c3bb9639e45b/pyadi_iio-0.0.21-py3-none-any.whl", hash = "sha256:2c9582d112d8e63ab0937f47dd15f3be45a57d118299c2872ce435fda8091a09", size = 213324, upload-time = "2026-05-26T18:38:52.087Z" },
+]
+
+[[package]]
+name = "pybind11"
+version = "3.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/76/f3/95b0f40b31df41dbfe6bb0857419c9442c15839cbac4796f1c26ae0b6081/pybind11-3.1.0.tar.gz", hash = "sha256:a1cc06b524ab3edca51f8ad3895f9c4fa20b8b19283173dff4ae781449dc9639", size = 603746, upload-time = "2026-08-06T23:33:00.675Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/33/fd/8762f7ee3e4e4be6d1d846cffb4916dd9bb02b2f800d3603718a0efe494c/pybind11-3.1.0-py3-none-any.whl", hash = "sha256:b8488090f8acffbcb6b5d6a85571a6827a0a2981ffb75e5a0b27b87c4a6b7dd0", size = 319402, upload-time = "2026-08-06T23:32:59.047Z" },
 ]
 
 [[package]]
