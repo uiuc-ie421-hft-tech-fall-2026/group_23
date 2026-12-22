@@ -21,7 +21,8 @@ def main(argv=None) -> None:
                     help="max bistatic excess range (O'Hare east-flow arrivals reach ~100 km; see pluto-geometry)")
     ap.add_argument("--max-doppler", type=float, default=400.0, help="Hz")
     ap.add_argument("--taps", type=int, default=32, help="ECA clutter taps (0 = no cancellation)")
-    ap.add_argument("--batch", type=float, default=0.05, help="ECA batch length, s")
+    ap.add_argument("--batch", type=float, default=0.0,
+                    help="ECA batch length, s; 0 = whole CPI (keeps slow targets, see docs C3c)")
     ap.add_argument("--plot", type=Path, help="save a range-Doppler map (needs the plot extra)")
     a = ap.parse_args(argv)
 
@@ -30,7 +31,7 @@ def main(argv=None) -> None:
     ref, surv = ref[s0:s0 + n], surv[s0:s0 + n]
     if info["ref_gaps"] or info["surv_gaps"]:
         print(f"warning: gaps were zero-filled: ref {info['ref_gaps']} surv {info['surv_gaps']}")
-    clean = bistatic.eca(ref, surv, a.taps, batch=int(a.batch * fs)) if a.taps else surv
+    clean = bistatic.eca(ref, surv, a.taps, batch=int(a.batch * fs) or None) if a.taps else surv
     sup = 10 * np.log10(np.mean(np.abs(surv) ** 2) / np.mean(np.abs(clean) ** 2))
     max_delay = int(a.max_range_km * 1e3 / bistatic.C * fs)
     c = bistatic.caf(ref, clean, fs, max_delay, a.max_doppler)

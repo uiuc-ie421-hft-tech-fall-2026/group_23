@@ -120,6 +120,39 @@ What this means:
   looking up in FCC LMS; runway positions are approximated from the airport
   reference point.
 
+## C3c: ECA at realistic direct-path levels (`python -m pluto_channelizer.eca_stress`)
+
+Setup: surveillance direct path at −6 dBFS, 12 static reflectors (−20 to
+−50 dB, 2.5–64 µs), receiver noise at −75 dBFS, both channels quantized to
+12 bits, 0.5 s CPI, ECA with 32 taps (80 µs). Swept over direct/echo ratio,
+target Doppler, delay inside or outside the tap window, and ECA batch length.
+Two cases are pinned in `tests/test_eca_stress.py`.
+
+| Direct/echo | Target outside tap window (120 µs) | Inside window (40 µs), 50 ms batch | Inside window, whole-CPI ECA |
+|---|---|---|---|
+| 60 dB | found, ~45 dB, every Doppler | **missed at ≤ 2 Hz**, found at ≥ 5 Hz | found at every Doppler (40.6 dB at 0.5 Hz) |
+| 80 dB | found, ~34 dB, every Doppler | missed at ≤ 5 Hz | found at every Doppler (22.5 dB at 0.5 Hz) |
+| 100 dB | marginal (14–18 dB, at the CFAR threshold) | missed | missed at ≤ 5 Hz |
+
+What this means:
+
+1. **Cancellation is not the bottleneck.** ECA removes about 51 dB (direct
+   path + clutter down near the noise and quantization floor) in every case.
+   Beyond about 80 dB direct/echo *at the ADC*, the limit is the echo's SNR
+   (direct −6 dBFS, noise −75 dBFS, 0.5 s).
+2. **The surveillance antenna must take the rest.** The geometry gives 48–126
+   dB direct/echo. Pointing a Yagi's back at the towers (15–25 dB F/B) and
+   choosing a site where the direct path is weak brings that into the
+   ≤ 80 dB the ADC + ECA chain handles. A longer CPI buys 3 dB per doubling.
+3. **Batched ECA has a notch about 1/batch wide in Doppler** for anything
+   inside the tap window. Final approaches cross 0 Hz (C2), so solve ECA over
+   the whole CPI (notch about 1/CPI = 2 Hz), or use batches ≥ 0.25 s. Static
+   clutter doesn't need fast tracking. `pluto-caf --batch` should be set
+   to the CPI for this case.
+4. The 51 dB cancellation ceiling is probably fractional clutter delays
+   truncated by the 32-tap window plus 12-bit quantization. It isn't limiting
+   yet; revisit if the ADC gets more headroom.
+
 ## C4 public datasets (Dec 2026)
 
 Nothing usable was found:

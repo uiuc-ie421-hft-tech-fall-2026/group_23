@@ -67,6 +67,7 @@ class Receiver:
     direct_db: float = 0.0        # direct-path gain into this antenna
     echo: Echo | None = None
     noise_dbfs: float = -60.0
+    clutter: tuple[Echo, ...] = ()  # extra reflectors (static clutter: doppler_hz=0)
 
 
 @dataclass
@@ -92,7 +93,7 @@ class Scene:
             if abs(off) >= self.sample_rate / 2:
                 continue
             x += g * s.baseband(t, off)
-            if (e := self.rx.echo) is not None:
+            for e in ((self.rx.echo,) if self.rx.echo else ()) + tuple(self.rx.clutter):
                 x += (10 ** (e.level_db / 20) * s.baseband(t - e.delay_s, off)
                       * np.exp(2j * np.pi * e.doppler_hz * t))
         sigma = 10 ** (self.rx.noise_dbfs / 20) / np.sqrt(2)
