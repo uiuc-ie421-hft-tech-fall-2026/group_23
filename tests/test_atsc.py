@@ -41,3 +41,43 @@ def test_reconstruction_cancels_direct_path():
     s = slice(len(x) // 2, len(x) // 2 + 50_000)
     res = bistatic.eca(np.roll(clean, -16)[s], y[s], taps=40)
     assert 10 * np.log10(np.mean(abs(y[s]) ** 2) / np.mean(abs(res) ** 2)) > 30
+
+
+def _ofdm(n_out, fs, nfft=8192, cp=1024, seed=0):
+    rng = np.random.default_rng(seed)
+    used = int(nfft * 0.84)
+    sym = []
+    while sum(len(s) for s in sym) * fs / atsc.OFDM_FS < n_out + 1000:
+        X = np.zeros(nfft, complex)
+        k = np.r_[1:used // 2 + 1, nfft - used // 2:nfft]
+        X[k] = (rng.choice([-1, 1], len(k)) + 1j * rng.choice([-1, 1], len(k)))
+        t = np.fft.ifft(X)
+        sym.append(np.r_[t[-cp:], t])
+    from scipy import signal
+    y = signal.resample_poly(np.concatenate(sym), 125, 108)        # 6.912 -> 8 MS/s
+    return y[:n_out]
+
+
+def test_standard_signature_tells_vsb_from_ofdm():
+    from scipy import signal
+    x, _ = atsc.channel_capture(1500, FS, PILOT, snr_db=20)
+    part = signal.resample_poly(x, 3, 10)                           # 2.4 MS/s, like the first capture
+    v = atsc.standard_signature(part, 2.4e6)
+    assert v["verdict"].startswith("ATSC 1.0"), v
+    o = _ofdm(len(x), FS)
+    o += 0.1 * np.std(o) * (np.random.default_rng(1).normal(size=len(o)))
+    w = atsc.standard_signature(signal.resample_poly(o, 3, 10), 2.4e6)
+    assert w["verdict"].startswith("ATSC 3.0"), w
+    assert atsc.tone_prominence(x, FS, PILOT) > 15 and atsc.tone_prominence(o, FS, PILOT) < 15   # noise max over +-5 kHz ~ 10 dB
+    # full channel in view: the pilot tone must be notched or it masks the sync statistic
+    full = atsc.standard_signature(x, FS, tones_hz=(atsc.find_pilot(x, FS, PILOT),))
+    assert full["verdict"].startswith("ATSC 1.0"), full
+
+
+def test_channel_filter_removes_neighbour():
+    x, _ = atsc.channel_capture(200, FS, PILOT, snr_db=300)
+    t = np.arange(len(x)) / FS
+    tone = 3.0 * np.exp(2j * np.pi * 3.6e6 * t)                    # inside RF 24, outside RF 23
+    y = atsc.channel_filter(x + tone, FS, PILOT)
+    resid = y - atsc.channel_filter(x, FS, PILOT)
+    assert np.mean(abs(resid) ** 2) < 1e-4 * np.mean(abs(tone) ** 2)

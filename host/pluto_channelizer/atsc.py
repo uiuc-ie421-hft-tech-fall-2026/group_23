@@ -285,3 +285,78 @@ def reconstruct(x: np.ndarray, fs: float, pilot_hz: float, phase_bw: float = 100
     info["match_gain"] = complex(gain)
     info["coherence"] = float(abs(np.vdot(c, x)) / (np.linalg.norm(c) * np.linalg.norm(x)))
     return gain * c, info
+
+
+# ---------------------------------------------------------------- what is on the channel?
+
+OFDM_FS = 6.912e6                       # ATSC 3.0 baseband sample rate for 6 MHz channels (bsr index 2)
+OFDM_FFT = (8192, 16384, 32768)
+
+
+def channel_filter(x: np.ndarray, fs: float, pilot_hz: float, numtaps: int = 255) -> np.ndarray:
+    """Keep only the 6 MHz channel whose pilot is at pilot_hz (removes neighbouring channels)."""
+    centre = pilot_hz - PILOT_FROM_EDGE + 3e6
+    h = signal.firwin(numtaps, 2.95e6, fs=fs) * np.exp(2j * np.pi * centre * np.arange(numtaps) / fs)
+    return signal.fftconvolve(x, h, mode="same")
+
+
+def tone_prominence(x: np.ndarray, fs: float, f_hz: float, span_hz: float = 50e3, nfft: int = 1 << 20,
+                    search_hz: float = 5e3) -> float:
+    """dB of the strongest FFT bin within +-search_hz of f_hz over the median bin within +-span_hz.
+
+    search_hz covers board clock error plus the station's own offset (a few kHz at UHF)."""
+    n = min(nfft, len(x))
+    X = np.abs(np.fft.fft(x[:n] * np.hanning(n))) ** 2
+    f = np.fft.fftfreq(n, 1 / fs)
+    near = np.abs(f - f_hz) < search_hz
+    around = np.abs(f - f_hz) < span_hz
+    if not near.any():
+        return float("nan")
+    return float(10 * np.log10(X[near].max() / np.median(X[around])))
+
+
+def _lag_corr(x: np.ndarray, lag: float) -> float:
+    """max |normalised autocorrelation| over the integer lags next to a fractional lag."""
+    p = np.mean(np.abs(x) ** 2)
+    best = 0.0
+    for L in range(int(np.floor(lag)) - 1, int(np.ceil(lag)) + 2):
+        if 0 < L < len(x):
+            best = max(best, abs(np.mean(x[L:] * np.conj(x[:-L]))) / p)
+    return best
+
+
+def notch_tone(x: np.ndarray, fs: float, f_hz: float, width_hz: float = 2e3) -> np.ndarray:
+    """Remove a narrow tone (e.g. the 8-VSB pilot) around f_hz."""
+    t = np.arange(len(x)) / fs
+    y = x * np.exp(-2j * np.pi * f_hz * t)
+    ntap = int(fs / width_hz) | 1
+    y = y - signal.fftconvolve(y, np.ones(ntap) / ntap, mode="same")
+    return y * np.exp(2j * np.pi * f_hz * t)
+
+
+def standard_signature(x: np.ndarray, fs: float, max_samples: int = 4_000_000, tones_hz: tuple = ()) -> dict:
+    """Evidence for ATSC 1.0 vs 3.0, from time structure (works on a partial-band capture).
+
+    8-VSB: segment syncs repeat every 832 symbols (77.3 us) -> autocorrelation peaks at
+    multiples of it (vsb_score: mean ratio over the first six).
+    ATSC 3.0 OFDM: the cyclic prefix copies the symbol tail -> peak at the FFT length
+    (8K/16K/32K at 6.912 MHz = 1.19/2.37/4.74 ms). Ratios are over the median at
+    unrelated lags (~1 = nothing).
+    """
+    x = x[:max_samples] - np.mean(x[:max_samples])
+    for f in tones_hz:                                # a steady tone correlates at every lag; drop it
+        x = notch_tone(x, fs, f)
+    vsb_lags = [m * SEG * fs / RS for m in range(1, 7)]
+    ofdm_lags = [n / OFDM_FS * fs for n in OFDM_FFT]
+    rng = np.random.default_rng(0)
+    base_lags = rng.uniform(50, max(ofdm_lags) * 1.1, 60)
+    base_lags = [L for L in base_lags if min(abs(L - v) for v in vsb_lags + ofdm_lags) > 10]
+    base = float(np.median([_lag_corr(x, L) for L in base_lags]))
+    vsb = [_lag_corr(x, L) / base for L in vsb_lags]
+    ofdm = {n: _lag_corr(x, L) / base for n, L in zip(OFDM_FFT, ofdm_lags)}
+    vsb_score = float(np.mean(vsb))                   # ~1.1 for noise; every sync repeat adds evidence
+    ofdm_score = float(max(ofdm.values()))
+    return {"vsb_score": vsb_score, "vsb_ratios": [float(v) for v in vsb],
+            "ofdm_ratios": {int(k): float(v) for k, v in ofdm.items()}, "ofdm_score": ofdm_score, "baseline": base,
+            "verdict": ("ATSC 3.0 (OFDM)" if ofdm_score > 6 and ofdm_score > 2 * vsb_score
+                        else "ATSC 1.0 (8-VSB)" if vsb_score > 2.5 else "unclear")}

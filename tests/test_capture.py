@@ -81,3 +81,34 @@ def test_narrow_matches_direct_channel_synthesis():
     sl = slice(200, -200)                       # skip filter edges
     c = abs(np.vdot(y[sl], ch[sl])) / (np.linalg.norm(y[sl]) * np.linalg.norm(ch[sl]))
     assert c > 0.99
+
+
+class OneChannelSDR(FakeSDR):
+    """pyadi returns a bare array when one channel is enabled."""
+
+    def rx(self):
+        return super().rx()[self.rx_enabled_channels[0]]
+
+
+def test_capture_single_rx_in_ram(tmp_path):
+    sdr = OneChannelSDR(scenes())
+    sdr.rx_enabled_channels = [1]
+    res = capture.capture(sdr, tmp_path / "run7", 0.05, 7, capture.device_info({}, {}, "x"),
+                          capture.rf_settings(sdr, {}, "x"), {}, progress=None, rxs=(1,), ram=True)
+    assert len(res["paths"]) == 1 and "rx1" in res["level"]
+    r = sigmf_io.read(tmp_path / "run7/rx1_ch000")
+    assert len(r.samples) == res["samples"] and not (tmp_path / "run7/rx0_ch000.sigmf-meta").exists()
+    assert runcfg.load(tmp_path / "run7/run.json")["receivers"][0]["rx_id"] == 1
+
+
+def test_snapshot_restore_puts_settings_back():
+    sdr = FakeSDR(scenes())
+    sdr.rx_enabled_channels = [0, 1]
+    sdr.gain_control_mode_chan1 = "slow_attack"
+    snap = capture.snapshot(sdr)
+    capture.configure(sdr, fs=8_000_000, lo=527_000_000, bw=7_000_000, gain=[40.0, 40.0], port="A_BALANCED",
+                      buffer=1 << 16, kernel_buffers=4, rxs=(1,))
+    assert sdr.rx_lo == 527_000_000 and sdr.gain_control_mode_chan1 == "manual"
+    assert capture.restore(sdr, snap) == []
+    assert sdr.rx_lo == 98_400_000 and sdr.sample_rate == 2_400_000 and sdr.rx_enabled_channels == [0, 1]
+    assert sdr.gain_control_mode_chan1 == "slow_attack" and sdr.rx_hardwaregain_chan0 == 40.0
