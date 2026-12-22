@@ -100,5 +100,5 @@ def test_adaptive_equalizer_tracks_fading_echo():
     assert info["decided_fraction"] > 0.8
     idx = np.flatnonzero(info["decided"])
     idx = idx[idx < len(sym) - 3 * atsc.SEG]
-    sers = [np.mean(dec[idx] != sym[o + idx]) for o in range(0, 3 * atsc.SEG)]
+    sers = [np.mean(dec[idx] != sym[o + idx]) for o in range(36 * atsc.SEG, 38 * atsc.SEG)]  # symbol 0 = first field sync
     assert min(sers) < 0.01

@@ -454,8 +454,8 @@ def _rows_mse(u, known_val, j_rows, wf, wb, nf, centre):
     return float(np.mean((known_val[j_rows] - z) ** 2))
 
 
-def demodulate_adaptive(x: np.ndarray, fs: float, pilot_hz: float, nf: int = 64, centre: int = 24,
-                        nb: int = 192, nbi: int = 128, mu_f: float = 4e-5, mu_b: float = 6e-6,
+def demodulate_adaptive(x: np.ndarray, fs: float, pilot_hz: float, nf: int = 128, centre: int = 100,
+                        nb: int = 192, nbi: int = 128, mu_f: float = 1e-5, mu_b: float = 2e-6,
                         known_boost: float = 4.0, guard: float = 0.9, max_mse: float = 0.2,
                         genie: np.ndarray | None = None):
     """Like demodulate(), for time-varying multipath. Per field (24.2 ms): least-squares solve of a
@@ -468,13 +468,20 @@ def demodulate_adaptive(x: np.ndarray, fs: float, pilot_hz: float, nf: int = 64,
 
     y, k, slow = _front_end(x, fs, pilot_hz)
     sps = fs * k / RS
-    t0k, Tk, r = symbol_timing(y.real, sps)
+    ft = field_timing(x, fs, pilot_hz)
+    if ft is not None:          # symbol grid from the field syncs (robust to strong near-equal echoes)
+        t0k, Tk, r = ft["t0"] * k, ft["T"] * k, ft["resid"] * k
+        nsym = min(int((len(y) - t0k - 4 * sps) // Tk), ft["fields"] * FIELD * SEG)
+    else:                       # fall back to segment-sync folding
+        t0k, Tk, r = symbol_timing(y.real, sps)
+        nsym = int((len(y) - t0k - 4 * sps) // Tk)
     ntap = int(fs * k / 200) | 1
     y = y - signal.fftconvolve(y, np.ones(ntap) / ntap, mode="same")      # the pilot (slow DC)
-    nsym = int((len(y) - t0k - 4 * sps) // Tk)
     u = _cubic(y, t0k + np.arange(2 * nsym) * Tk / 2)
     u = u / np.sqrt(np.mean(np.abs(u) ** 2) / 21.0)
     f0, corr, contrast = find_field_syncs(u[0::2])
+    if ft is not None:
+        f0 = 0
     j = np.arange(nsym)
     iseg = j % SEG
     known = (iseg < 4).astype(np.uint8)
@@ -520,7 +527,8 @@ def demodulate_adaptive(x: np.ndarray, fs: float, pilot_hz: float, nf: int = 64,
     evm = float(10 * np.log10(np.mean((z[decided] - d[decided]) ** 2) / np.mean(LEVELS ** 2))) if decided.any() else 0.0
     return z, d, {"t0": t0k / k, "T": Tk / k, "k": k, "slow_phase": slow, "first_symbol": first, "last_symbol": last,
                   "timing_resid_rms": float(np.sqrt(np.mean(r ** 2)) / k), "clock_ppm": float((Tk / sps - 1) * 1e6),
-                  "evm_db": evm, "field_sync_segment": f0, "field_sync_contrast": contrast, "fields": len(fields),
+                  "evm_db": evm, "timing_from": "field syncs" if ft is not None else "segment syncs",
+                  "gap_after_s": None if ft is None else ft["gap_after_s"], "field_sync_segment": f0, "field_sync_contrast": contrast, "fields": len(fields),
                   "taps_from": src_f, "reverse_fraction": float(np.mean(use_r[decided])) if decided.any() else 0.0,
                   "decided": decided, "decided_fraction": float(decided.mean()),
                   "seg_mse_forward": mf, "seg_mse_reverse": mr}
@@ -643,3 +651,45 @@ def cir_taps(cir: np.ndarray, lag_us: np.ndarray, fs: float, n: int = 6, floor_d
     pk = pk[np.argsort(-m[pk])][:n]
     return [(float(lag_us[i]), float(20 * np.log10(m[i] + 1e-12)), float(np.degrees(np.angle(cir[i]))))
             for i in pk if 20 * np.log10(m[i] + 1e-12) > floor_db]
+
+
+def field_timing(x: np.ndarray, fs: float, pilot_hz: float, tol: float = 3.0, min_fields: int = 2):
+    """Symbol grid from field-sync peaks: the longest run of fields whose peaks lie on a straight
+    line (within tol samples). A break in the line means dropped samples (or the strongest path
+    switching); only the run is used. Returns t0 (sample of the run's first field sync, segment
+    sync symbol 0), T (samples per symbol), per-field residuals, number of fields, and where the
+    run ends (seconds) if something follows it; None if too few field syncs were found."""
+    p = field_sync_probe(x, fs, pilot_hz)
+    if p.get("fields", 0) < min_fields or p["contrast"] < 5:
+        return None
+    pos = p["positions"]
+    P = FIELD * SEG * fs / RS
+    idx = np.round((pos - pos[0]) / P).astype(int)
+    best = (0, 0)
+    for i in range(len(pos)):                     # longest run consistent with a clock within 50 ppm
+        j = i + 1
+        while j < len(pos):
+            sl = slice(i, j + 1)
+            if j - i >= 2:
+                fit = np.polyfit(idx[sl], pos[sl], 1)
+                ok = np.all(np.abs(pos[sl] - np.polyval(fit, idx[sl])) < tol) and abs(fit[0] / P - 1) < 50e-6
+            else:
+                ok = abs((pos[j] - pos[i]) / ((idx[j] - idx[i]) * P) - 1) < 50e-6 if idx[j] > idx[i] else False
+            if not ok:
+                break
+            j += 1
+        if j - i > best[1] - best[0]:
+            best = (i, j)
+    i, j = best
+    if j - i < min_fields:
+        return None
+    sl = slice(i, j)
+    if j - i >= 2:
+        fit = np.polyfit(idx[sl], pos[sl], 1)
+    else:
+        fit = np.array([P, pos[i] - P * idx[i]])
+    T = fit[0] / (FIELD * SEG)
+    t0 = float(np.polyval(fit, idx[i]))
+    return {"t0": t0, "T": float(T), "resid": pos[sl] - np.polyval(fit, idx[sl]), "fields": j - i,
+            "gap_after_s": float(pos[j - 1] / fs + FIELD * SEG / RS) if j < len(pos) else None,
+            "contrast": p["contrast"]}

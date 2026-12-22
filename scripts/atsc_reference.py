@@ -69,6 +69,9 @@ def main():
     s = slice(len(x) // 2, len(x) // 2 + m)
     if a.method == "adaptive":
         clean, info = atsc.reconstruct_adaptive(x, fs, pil)
+        print(f"symbol timing from {info['timing_from']}"
+              + (f"; field-sync line breaks {info['gap_after_s']:.3f} s into the window (dropped samples?), "
+                 "only the part before is used" if info.get("gap_after_s") else ""))
         print(f"field syncs: {info['fields']} found, first at segment {info['field_sync_segment']} "
               f"(contrast {info['field_sync_contrast']:.1f}; < 6 means not really found); taps from {info['taps_from']}")
         print(f"decided {100 * info['decided_fraction']:.0f}% of segments ({100 * info['reverse_fraction']:.0f}% of those "
