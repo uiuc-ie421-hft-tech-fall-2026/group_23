@@ -76,6 +76,14 @@ def main():
               f"(contrast {info['field_sync_contrast']:.1f}; < 6 means not really found); taps from {info['taps_from']}")
         print(f"decided {100 * info['decided_fraction']:.0f}% of segments ({100 * info['reverse_fraction']:.0f}% of those "
               f"from the time-reversed pass); the rest are left out of the reference")
+        db = lambda m: 10 * np.log10(np.asarray(m) / 21.0)
+        print(f"field-sync LS fit EVM: {np.median(db(info['train_mse'])):.1f} dB in-sample, "
+              f"{np.median(db(info['cross_mse'])) if len(info['cross_mse']) else float('nan'):.1f} dB on the next field "
+              f"(close together = static channel; worse than ~-18 means too noisy to decide)")
+        fm = info["seg_mse_forward"][np.isfinite(info["seg_mse_forward"])]
+        if len(fm):
+            print(f"per-segment decision MSE, forward pass: 10/50/90% = {np.percentile(fm, 10):.3f} / "
+                  f"{np.percentile(fm, 50):.3f} / {np.percentile(fm, 90):.3f} (locked < 0.2, lost ~0.33)")
         ok = np.flatnonzero(info["decided"])
         if len(ok):                                       # test window: the middle of the decided symbols
             st = int(info["t0"] + ok[len(ok) // 2] * info["T"])

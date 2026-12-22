@@ -500,6 +500,17 @@ def demodulate_adaptive(x: np.ndarray, fs: float, pilot_hz: float, nf: int = 128
     starts = [fs_ * SEG for fs_ in fields]
     kw = dict(nf=nf, centre=centre, nb=nb, nbi=nbi, mu_f=mu_f, mu_b=mu_b, known_boost=known_boost, guard=guard)
     z_f, d_f, src_f = _equalize_pass(u, known, kval, starts, nsym, **kw)
+    # diagnostics: LS fit on each field sync, and those taps on the next field's sync
+    train, cross = [], []
+    prev = None
+    for b in starts:
+        rows = np.arange(b + nbi, b + FS_KNOWN)
+        wf_, wb_ = _ls_taps(u, kval, rows, nf, centre, nb, nbi)
+        rows_full = np.arange(b + nb, b + FS_KNOWN)
+        train.append(_rows_mse(u, kval, rows_full, wf_, wb_, nf, centre))
+        if prev is not None:
+            cross.append(_rows_mse(u, kval, rows_full, *prev, nf, centre))
+        prev = (wf_, wb_)
     # time-reversed pass: symbol j <-> nsym-1-j, so each field sync trains the data before it
     ur = np.concatenate([u[2 * (nsym - 1)::-1], [0]])
     starts_r = sorted(nsym - s_ - FS_KNOWN for s_ in starts)
@@ -531,7 +542,8 @@ def demodulate_adaptive(x: np.ndarray, fs: float, pilot_hz: float, nf: int = 128
                   "gap_after_s": None if ft is None else ft["gap_after_s"], "field_sync_segment": f0, "field_sync_contrast": contrast, "fields": len(fields),
                   "taps_from": src_f, "reverse_fraction": float(np.mean(use_r[decided])) if decided.any() else 0.0,
                   "decided": decided, "decided_fraction": float(decided.mean()),
-                  "seg_mse_forward": mf, "seg_mse_reverse": mr}
+                  "seg_mse_forward": mf, "seg_mse_reverse": mr,
+                  "train_mse": np.array(train), "cross_mse": np.array(cross)}
 
 
 def _equalize_pass(u, known, kval, starts, nsym, nf, centre, nb, nbi, mu_f, mu_b, known_boost, guard):
