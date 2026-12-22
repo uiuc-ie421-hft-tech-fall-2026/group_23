@@ -5,6 +5,7 @@ import select
 import shutil
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -48,7 +49,7 @@ def helper(tmp_path_factory):
 
 
 @pytest.mark.parametrize("case", ["auto", "cpu1", "eof", "term", "wrong", "idle",
-                                  "prior", "exit", "restricted", "timeout"])
+                                  "prior", "exit", "restricted", "timeout", "heartbeat", "limit", "extended"])
 def test_guard(tmp_path, helper, case):
     exe = tmp_path / "iiod"
     shutil.copy2(sys.executable, exe)
@@ -62,7 +63,7 @@ def test_guard(tmp_path, helper, case):
             daemon.stdin.write(b"go\n")
             previous = int(line(daemon))
         policy = "auto" if case == "auto" else "cpu1"
-        guard = subprocess.Popen([helper, str(daemon.pid), policy], stdin=subprocess.PIPE,
+        guard = subprocess.Popen([helper, str(daemon.pid), policy] + (["60"] if case=="extended" else []), stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, bufsize=0)
         assert line(guard) == b"READY 262144"
         if case == "idle":
@@ -84,12 +85,28 @@ def test_guard(tmp_path, helper, case):
             guard.stdin.close()
         elif case == "term":
             guard.terminate()
+        elif case == "extended":
+            for _ in range(14):
+                time.sleep(4)
+                guard.stdin.write(b"K")
+                assert line(guard) == b"ALIVE"
+                assert os.sched_getaffinity(tid) == {1}
+            time.sleep(4)
+            guard.stdin.write(b"R")
+        elif case in ("heartbeat", "limit"):
+            for _ in range(4 if case == "heartbeat" else 8):
+                if case == "heartbeat":
+                    time.sleep(3.2)  # Total exceeds the original 12-second timeout.
+                guard.stdin.write(b"K")
+                assert line(guard) == b"ALIVE"
+                assert os.sched_getaffinity(tid) == {1}
+            guard.stdin.write(b"R" if case == "heartbeat" else b"K")
         elif case != "timeout":
             if case == "exit":
                 stop(daemon)
             guard.stdin.write(b"x" if case == "wrong" else b"R")
         status = guard.wait(timeout=16 if case == "timeout" else 5)
-        assert (status == 0) == (case in ("auto", "cpu1", "prior"))
+        assert (status == 0) == (case in ("auto", "cpu1", "prior", "heartbeat", "extended"))
         if case != "exit":
             assert os.sched_getaffinity(tid) == {0, 1}
     finally:

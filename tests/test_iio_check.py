@@ -32,22 +32,39 @@ def attr(ch, name, ptr):
         hz[b"sampling_frequency"] = int(Path("iio:device0/in_voltage_sampling_frequency").read_text())
     ptr._obj.value = hz.get(name, 2000000)
     return 0
+buffer_case = os.environ["CASE"].startswith("sweep_buffers")
+length_file = Path("iio:device4/buffer/length")
+mark_file = length_file.with_name("watermark")
 def create(dev, length, cyclic):
-    assert length == 262144 and not cyclic
+    assert not cyclic
+    if buffer_case:
+        assert length in (65536, 131072, 262144, 524288)
+        assert length_file.read_text().strip() == "262144"
+        length_file.write_text(str(length))
+        if mark_file.exists():
+            mark_file.write_text(str(length))
+    else:
+        assert length == 262144
     record("open " + str(lib.iio_channel_enable.call_count))
-    if os.environ["CASE"] == "sweep_affinity" and Path("pid").exists():
+    if Path("pid").exists():
         Path("active").touch()
     return True
 def refill(buf):
     if guarded:
-        time.sleep(0.002)
-    if os.environ["CASE"] == "sweep_short":
+        time.sleep(0.0002 if buffer_case or "long" in os.environ["CASE"] else 0.002)
+    if os.environ["CASE"] in ("sweep_short", "sweep_buffers_short"):
         return 1
     if os.environ["CASE"] == "short" and Path("closing").exists():
         return 1
-    return 262144 * sample_size()
+    return n * sample_size()
 def destroy(buf):
     record("close")
+    if os.environ["CASE"] == "sweep_buffers_diag":
+        for file in ("snmp", "netstat"):
+            p=Path(file)
+            p.write_text(p.read_text().replace(" 1 10", " 1 11").replace(" 10 1", " 11 1"))
+    if os.environ["CASE"] == "sweep_buffers_drift":
+        length_file.write_text("99999")
     Path("closing").touch()
     Path("active").unlink(missing_ok=True)
 def sample_size():
@@ -63,14 +80,21 @@ ticks = itertools.count()
 clock = Path("iio:device0/in_voltage_sampling_frequency")
 hz = int(clock.read_text()) if clock.exists() else 2000000
 factor = 1.25 if policy == "auto" else 1
-time.monotonic = lambda: next(ticks) * 262144 * factor / hz
+def timestamp():
+    i = next(ticks)
+    return i * n * factor / hz + (0.207 if os.environ["CASE"] == "sweep_buffers_diag" and i>50 else 0)
+time.monotonic = timestamp
 """
 
 FAKE_GUARD = b"""#!/bin/bash
 echo 'READY 262144'
 if [ "$CASE" = sweep_no_worker ]; then exit 1; fi
 echo "ACTIVE $2 777 1234 48"
-read -r -n 1 answer
+while read -r -n 1 answer; do
+    [ "$answer" = K ] || break
+    [ "$CASE" != sweep_long_fail ] || exit 1
+    echo ALIVE
+done
 [ "$answer" = R ] || exit 1
 if [ "$CASE" = sweep_bad_restore ] && [ "$2" = cpu1 ]; then exit 1; fi
 echo 'RESTORED 0-1'
@@ -105,7 +129,9 @@ while True:
                                   "go7", "baseline7", "bw_drift", "mixed",
                                   "sweep", "sweep_short", "sweep_reject", "sweep_eof",
                                   "sweep_changed", "sweep_busy", "sweep_focus", "sweep_profile",
-                                  "sweep_affinity", "sweep_bad_restore", "sweep_no_worker"])
+                                  "sweep_affinity", "sweep_long", "sweep_long_fail", "sweep_bad_restore", "sweep_no_worker",
+                                  "sweep_buffers", "sweep_buffers_short", "sweep_buffers_drift", "sweep_buffers_eof",
+                                  "sweep_buffers_diag", "sweep_buffers_final"])
 def test_fixed_rate_sweep(tmp_path, case, request):
     def put(path, value):
         file = tmp_path / path
@@ -145,14 +171,24 @@ def test_fixed_rate_sweep(tmp_path, case, request):
         if case == "sweep_changed":
             put("iio:device0/in_voltage_rf_bandwidth", 1920000)
     put("answer", "SWEEP" if sweep else {"check": "CHECK", "go7": "GO"}.get(case, "BASELINE"))
-    affinity = case in ("sweep_affinity", "sweep_bad_restore", "sweep_no_worker")
+    buffers = case.startswith("sweep_buffers")
+    affinity = buffers or case in ("sweep_affinity", "sweep_long", "sweep_long_fail", "sweep_bad_restore", "sweep_no_worker")
     if case in ("sweep_focus", "sweep_profile") or affinity:
-        put("answer", "AFFINITY" if affinity else case.split("_")[1].upper())
+        put("answer", "LONG" if case.startswith("sweep_long") else "AFFINITY" if affinity else case.split("_")[1].upper())
         put("start", "cpu0 1 0 0 1 0 0 0 0\ncpu1 1 0 0 1 0 0 0 0")
         put("end", "cpu0 1 0 0 4 0 0 1 0\ncpu1 4 0 0 2 0 0 0 0")
+    if buffers:
+        put("answer", "BUFFERS")
+        if case != "sweep_buffers_short":
+            put(rx + "/buffer/watermark", 1)
+        if case in ("sweep_buffers_diag", "sweep_buffers_final"):
+            put("answer", "FINAL" if case.endswith("final") else "STALLS")
+            put("snmp","Tcp: RtoAlgorithm RetransSegs\nTcp: 1 10")
+            put("netstat","TcpExt: TCPTimeouts TCPLossProbes\nTcpExt: 10 1")
     put("local-shell", """#!/bin/sh
 export SSH_CONNECTION='10.30.200.52 1234 10.30.200.47 22'
 for cmd do :; done
+[ "${#cmd}" -lt 1024 ] || exit 255
 exec bash -c "$cmd"
 """)
     (tmp_path / "local-shell").chmod(0o700)
@@ -160,6 +196,7 @@ exec bash -c "$cmd"
     script = SCRIPT.read_text()
     replacements = {
         '["ssh",': '["./local-shell",',
+        'exec sh -c "$script"': 'exec bash -c "$script"',
         'c.CDLL("libiio.so.0", use_errno=True)': "None\n" + FAKE_IIO,
         "os.uname().nodename.split('.')[0]": '"hft02"',
         "os.isatty(2)": "True", "open('/dev/tty')": "open('answer')",
@@ -174,7 +211,7 @@ exec bash -c "$cmd"
             bw_drift-2) touch trial2;;
         esac""",
     }
-    if case == "sweep_eof":
+    if case in ("sweep_eof", "sweep_buffers_eof"):
         replacements['read -r -t 18 token'] = 'read -r -t 18 token </dev/null'
     if case == "sweep_profile":
         replacements["pidof iiod"] = "echo 161"
@@ -192,7 +229,7 @@ exec bash -c "$cmd"
                              "pidof iiod": "echo 161"})
         if not shutil.which("sha256sum"):
             replacements["sha256sum -c -"] = "shasum -a 256 -c -"
-        if case == "sweep_affinity" and os.getenv("PLUTO_TEST_ARM_HELPER"):
+        if case in ("sweep_affinity", "sweep_long", "sweep_buffers", "sweep_buffers_final") and os.getenv("PLUTO_TEST_ARM_HELPER"):
             start_fixture(tmp_path, request)
             replacements["pidof iiod"] = "cat pid"
             script = Path(os.environ["PLUTO_TEST_ARM_HELPER"]).resolve().with_name("pluto-affinity.sh").read_text()
@@ -208,9 +245,9 @@ exec bash -c "$cmd"
         script = script.replace(original, fake)
     assert "libiio.so.0" not in script and '"ssh"' not in script
     run = subprocess.run(["sh"], cwd=tmp_path, input=script, env=dict(os.environ, CASE=case),
-                         timeout=60, capture_output=True, text=True)
+                         timeout=120, capture_output=True, text=True)
     success = case in ("baseline", "check", "go7", "baseline7", "sweep", "sweep_focus",
-                       "sweep_profile", "sweep_affinity")
+                       "sweep_profile", "sweep_affinity", "sweep_long", "sweep_buffers", "sweep_buffers_diag", "sweep_buffers_final")
     assert (run.returncode == 0) == success, (run.stdout, run.stderr)
     events = (tmp_path / "events").read_text().splitlines()
     folder, = tmp_path.glob("pluto-iio-*")
@@ -222,12 +259,69 @@ exec bash -c "$cmd"
         assert "in_voltage_sampling_frequency=2000000" in (folder / "before.txt").read_text()
         if affinity:
             assert not list(tmp_path.glob("oviyan-affinity.*"))
-            assert (folder / "comparison.csv").exists() == success
-            if case == "sweep_no_worker":
+            assert (folder / "comparison.csv").exists() == (case == "sweep_affinity")
+            if case == "sweep_buffers_final":
+                with (folder / "results.csv").open() as f:
+                    rows = list(csv.DictReader(f))
+                assert len(rows) == 11
+                assert [r["policy"] for r in rows] == ["auto" if i in (1,7,10) else "cpu1" for i in range(1,12)]
+                assert [int(r["buffer_samples"])//1024 for r in rows] == [256,256,512,128,256,512,256,128,512,256,256]
+                assert all(60 <= float(r["seconds"]) < 60.06 and r["restored_mask"]=="0-1"
+                           and r["requested_hz"]=="10000000" and r["Timeouts"]=="0" for r in rows)
+                assert (tmp_path / rx / "buffer/length").read_text().strip()=="262144"
+                assert (tmp_path / rx / "buffer/watermark").read_text().strip()=="1"
+                assert "MaxRefill_ms" in run.stdout
+                return
+            if case == "sweep_buffers_diag":
+                with (folder/"results.csv").open() as f:
+                    rows = list(csv.DictReader(f))
+                assert [r["Timeouts"] for r in rows] == ["1","0","0"]
+                assert rows[0]["Retrans"] == "1" and rows[0]["Probes"] == "0"
+                assert all(r["stalls_150ms"] == "1" for r in rows)
+                assert "MaxRefill_ms" in run.stdout
+                return
+            if buffers:
+                assert "rx_length=262144" in (folder / "before.txt").read_text()
+                actual = (tmp_path / rx / "buffer/length").read_text().strip()
+                if case == "sweep_buffers_drift":
+                    assert actual == "99999" and "RESTORE NOT VERIFIED" in run.stderr
+                else:
+                    assert actual == "262144"
+                    if case != "sweep_buffers_short":
+                        assert (tmp_path / rx / "buffer/watermark").read_text().strip() == "1"
+                if not success:
+                    assert events == ["open 4", "close"]
+                    assert not (folder / "results.csv").exists()
+                    return
+            if case == "sweep_long_fail":
+                assert "Worker guard failed" in run.stderr
+                assert events == ["open 4", "close"]
+            if case in ("sweep_no_worker", "sweep_long_fail"):
                 assert not (folder / "results.csv").exists()
                 return
             with (folder / "results.csv").open() as f:
                 rows = list(csv.DictReader(f))
+            if buffers:
+                assert ">=150ms" in run.stdout
+                assert [int(r["buffer_samples"])//1024 for r in rows] == [128,256,64,512,512,64,256,128]
+                for r in rows:
+                    assert r["policy"] == "cpu1" and r["restored_mask"] == "0-1"
+                    assert r["requested_hz"] == "10000000" and r["receivers"] == "2"
+                    assert 30 <= float(r["seconds"]) < 30.053
+                    assert float(r["payload_MB_s"]) == pytest.approx(80)
+                    assert float(r["p99_interval_ms"]) == pytest.approx(int(r["buffer_samples"])/10000)
+                    assert r["stalls_150ms"] == "0"
+                return
+            if case == "sweep_long":
+                targets = [9, 10, 11, 12.5, 12.5, 11, 10, 9]
+                assert [int(r["requested_hz"])/1e6 for r in rows] == targets
+                for r, target in zip(rows, targets):
+                    assert r["policy"] == "cpu1" and r["restored_mask"] == "0-1"
+                    assert 30 <= float(r["seconds"]) < 30.04
+                    assert float(r["msps_per_rx"]) == pytest.approx(target)
+                    assert float(r["p99_interval_ms"]) == pytest.approx(262.144/target)
+                    assert int(r["timed_bytes"]) == int(r["timed_samples_per_rx"]) * 8
+                return
             if case == "sweep_bad_restore":
                 assert len(rows) == 1 and "restoration unverified" in run.stderr
                 return

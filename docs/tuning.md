@@ -600,12 +600,24 @@ write, and verify the original snapshot after every trial.
 | `FOCUS` | Three dual RX trials per rate at 8, 9 and 10 MSPS, rotating order |
 | `PROFILE` | Three dual RX trials at 9 MSPS with two thread and IRQ snapshots per trial |
 | `AFFINITY` | Eight matched dual RX tests at 9 and 10 MSPS using the temporary helper below |
+| `LONG` | Eight 30-second dual RX trials on CPU 1 at 9, 10, 11 and 12.5 MSPS per receiver, ascending then descending |
+| `BUFFERS` | Eight 30-second dual RX trials on CPU 1 at 10 MSPS per receiver, varying samples per refill |
+| `STALLS` | Three 30-second trials with TCP counters and host timing for pauses of at least 150 ms |
+| `FINAL` | Eleven 60-second dual RX trials at 10 MSPS per receiver with stall diagnostics |
 
 ### IIOD worker affinity comparison
 
-**Hardware status.** The affinity comparison has been exercised with
-synthetic data and real scheduling calls on local Linux. There is no
-measured speedup on the shared board yet.
+**Short hardware trials.** On the shared Pluto+ to hft02 path, two trials
+per configuration gave these median dual RX payload rates.
+
+Target MSPS/RX | Automatic MB/s | CPU 1 MB/s | Change
+---:|---:|---:|---:
+9 | 61.77 | 74.18 | +20.08%
+10 | 56.59 | 77.78 | +37.45%
+
+At 9 MSPS the nominal payload is 72 MB/s. Queued samples and timing
+can skew a short measurement above that value. At 10 MSPS the target
+is 80 MB/s. Neither comparison establishes sample continuity.
 
 1. On the Mac, from the repository root with Docker Desktop running,
    build the static Linux ARMv7 helper and create a single pasteable file.
@@ -651,6 +663,54 @@ and the original mask is restored. The helper has a 12-second guard
 timeout. It attempts recovery on disconnect and catchable termination
 signals. The server shell independently handles rate recovery. No
 process restart, persistent installation or IRQ changes are involved.
+
+For sustained testing, enter `LONG` in the same bundle during an exclusive
+window of at least six minutes. Each trial times at least 30 seconds
+between completed refills after warm-up. Every four seconds of progress
+the host asks the helper to recheck the pinned worker. The helper limits
+each wait to 12 seconds and total guarded time to 42 seconds. The script
+checks restoration of the worker mask and original 2 MSPS clocks after
+each trial. It discards IQ and saves individual rows in `results.csv`.
+Compare both passes, including the 99th percentile and maximum refill
+intervals. `Slow` counts intervals above 1.5 times the nominal interval.
+These counters cannot rule out ADC or DMA losses.
+
+The [rounded LONG terminal summary](results/2026-12-22-long.csv) shows
+74.55 and 74.65 MB/s at 10 MSPS per receiver with 262144 samples per
+refill. All eight trials had a maximum interval above 200 ms.
+
+### RX buffer sweep
+
+Enter `BUFFERS` in the same bundle during an exclusive six-minute window.
+The host requests 131072, 262144, 65536 and 524288 samples per receiver,
+then repeats in reverse order. Each scan is eight bytes across the two
+receivers. The script backs up the original RX length (262144) and
+watermark if present. After each trial it checks for idle buffers and
+restores changed settings that match the requested size. If it detects
+an unexpected length or watermark, stop and inspect the board.
+
+Compare each size with the 262144 control in this sweep. Look for
+repeatable payload gains toward 80 MB/s and fewer intervals of at least
+150 ms. This fixed threshold lets us compare pauses across buffer sizes.
+The nominal fill interval alone ranges from 6.55 to 52.43 ms, so a lower
+median refill interval by itself does not imply faster transport.
+
+### Matched validation and stall diagnostics
+
+Reserve 13 minutes and enter `FINAL` in the packaged script. Each round
+rotates the order of automatic scheduling at 262144 samples, CPU 1 at
+262144 and CPU 1 at 524288. Compare the three trials per configuration.
+Two extra CPU 1 trials at 131072 samples between rounds probe stalls
+and should be reported separately. Only FINAL extends the guard's total
+limit to 72 seconds, retaining the 12-second inactivity limit.
+
+Each `trial-*.json.gaps` entry gives interval start in seconds, time
+inside refill in ms and the host scheduler wait delta in ms (null if
+unavailable). Scheduler accounting can be disabled. The summary shows
+independent maxima for these last two fields. Board TCP counters cover
+the whole device including SSH and a slightly wider time window than
+the timed refills. Correlation alone cannot identify a specific lost
+segment. A zero stall count does not establish sample continuity.
 
 **If a run stops**, inspect the last trial log and the reported error.
 Do not retry an unverified restore or force a busy buffer idle. Coordinate

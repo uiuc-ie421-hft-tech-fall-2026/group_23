@@ -62,13 +62,25 @@ try:
         sys.exit(0)
     # Check complete observed profiles, then hold the first one across trials.
     mode, length, streams, result, first_bw, target = sys.argv[1:]
+    diag = mode in ("STALLS", "FINAL")
+    buffers = diag or mode == "BUFFERS"
+    final = mode == "FINAL"
+    long_run = buffers or mode == "LONG"
+    if long_run:
+        if streams != "2" or not (policy == "cpu1" or (final and policy == "auto" and length == "262144")):
+            sys.exit("Unexpected timed configuration.")
+        mode = "SWEEP"
     n, receivers = int(length), int(streams)
     profiles = {(65536, 2000000), (262144, 1920000), (262144, 7000000)}
     phy_rate, stream_rate, bw, tuning = actual
+    if buffers:
+        if target != "10000000":
+            sys.exit("Buffer sweep requires 10 MSPS.")
+        profiles = {(v, 7000000) for v in (65536, 131072, 262144, 524288)}
     if (mode not in ("GO", "BASELINE", "SWEEP") or receivers not in (1, 2)
             or (n, bw) not in profiles
             or (phy_rate, stream_rate, tuning) != (int(target), int(target), 1574919998)
-            or (mode == "SWEEP" and (n, bw) != (262144, 7000000))
+            or (mode == "SWEEP" and not buffers and (n, bw) != (262144, 7000000))
             or (first_bw and bw != int(first_bw))):
         sys.exit("Settings differ from the capture snapshot. No capture.")
     for ch in lanes[:2 * receivers]:
@@ -103,9 +115,34 @@ try:
             for _ in range(8):
                 take()  # Drain queued blocks before timing both policies.
         stamps = []
-        for i in range(blocks):
+        gaps = []
+        def wait_ms():
+            try:
+                with open("/proc/self/schedstat") as f:
+                    return int(f.read().split()[1])/1e6
+            except (OSError, ValueError, IndexError):
+                return None
+        heartbeat = 4
+        while long_run or len(stamps) < blocks:
+            if diag:
+                wait = wait_ms()
+                start = time.monotonic_ns()
             take()
             stamps.append(time.monotonic())
+            if diag and len(stamps)>1 and stamps[-1]-stamps[-2] >= .15:
+                refill_ms = (time.monotonic_ns()-start)/1e6
+                end = wait_ms()
+                gaps.append([round(stamps[-2]-stamps[0],3), round(refill_ms,2),
+                             None if None in (wait,end) else round(end-wait,2)])
+            if long_run:
+                if select.select([0], [], [], 0)[0]:
+                    sys.exit("Controller disconnected during timed trial.")
+                duration = stamps[-1] - stamps[0]
+                if duration >= (60 if final else 30):
+                    break
+                if duration >= heartbeat:
+                    os.write(1, b"PROGRESS\n")
+                    heartbeat += 4
         if guarded:
             os.write(1, b"MEASURED\n")
             drain_until(b"C")
@@ -116,10 +153,14 @@ try:
     if settings() != actual:
         sys.exit("Radio configuration changed during the test. Discard this result.")
     elapsed = stamps[-1] - stamps[0]
+    blocks = len(stamps)
     rate = (blocks-1)*n/elapsed/1e6
     import statistics
     intervals = [(b-a)*1000 for a,b in zip(stamps, stamps[1:])]
     longest = max(intervals)
+    if diag:
+        with open(result+".gaps","x") as f:
+            json.dump(gaps,f)
     print(f"{blocks} full buffers, {blocks*n*stride} bytes discarded. Timing excludes first refill.")
     print(f"{elapsed:.4f} s, {rate:.3f} MSPS/RX, {stride*rate:.2f} MB/s. Continuity unverified.")
     with open(result, "x") as f:
@@ -129,12 +170,14 @@ try:
             seconds=elapsed, msps_per_rx=rate, payload_MB_s=rate*stride,
             first_buffer_ms=first_ms, max_refill_interval_ms=longest,
             median_interval_ms=statistics.median(intervals),
+            p99_interval_ms=sorted(intervals)[(99*len(intervals)-1)//100],
+            stalls_150ms=sum(t >= 150 for t in intervals),
             over_150pct=sum(t > 1500*n/stream_rate for t in intervals)), f)
 finally:
     close(ctx)
 '''
 
-# Only AFFINITY stages a temporary executable. Never force-disable a buffer.
+# Guarded modes stage a temporary executable. Never force-disable a buffer.
 remote = r'''
 set -eu
 fail() { echo "STOP $*"; exit 1; }
@@ -219,9 +262,36 @@ snapshot() {
         echo "$f=$val"
     done
 }
+restore_buffer() {
+    # libiio may leave the requested length and watermark set after close.
+    # Never write through a new client, active scan or unrelated setting.
+    for f in /proc/net/tcp /proc/net/tcp6; do
+        [ -e "$f" ] || continue
+        awk '$2 ~ /:76DF$/ && $4 != "0A" && $4 != "06" {exit 1}' "$f" || return 1
+    done
+    [ -r /proc/net/tcp ] || return 1
+    for f in "$rx"/scan_elements/*_en; do
+        [ "$(cat "$f")" = 0 ] || return 1
+    done
+    lenfile=$rx/buffer/length
+    now=$(cat "$lenfile") || return 1
+    case "$now" in "$length"|"$requested") ;; *) return 1;; esac
+    if [ -n "$water" ]; then
+        mark=$(cat "$wm") || return 1
+        case "$mark" in "$water"|"$requested") ;; *) return 1;; esac
+    fi
+    if [ "$now" != "$length" ]; then
+        printf '%s\n' "$length" > "$lenfile" || return 1
+    fi
+    if [ -n "$water" ] && [ "$(cat "$wm")" != "$water" ]; then
+        printf '%s\n' "$water" > "$wm" || return 1
+        [ "$(cat "$wm")" = "$water" ] || return 1
+    fi
+    [ "$(cat "$lenfile")" = "$length" ]
+}
 restore() {
     [ "$armed" = 1 ] || return 0
-    # Ignore hangups during recovery. Only write the original PHY rate.
+    # Ignore hangups during recovery.
     trap '' HUP INT TERM PIPE
     for wait_s in 1 2 3; do
         [ "$(cat "$rx/buffer/enable")" = 0 ] && break
@@ -231,12 +301,13 @@ restore() {
     printf '%s\n' "$original" > "$ratefile" || return 1
     after=$(snapshot) || return 1
     [ "$after" = "$before" ] || return 1
+    if [ "$buffers" = 1 ]; then restore_buffer || return 1; fi
     armed=0
     trap 'exit 1' HUP INT TERM PIPE
 }
 cleanup() {
     if [ "$armed" = 1 ]; then
-        restore || echo "URGENT: could not verify original RX/TX clocks. Recheck board." >&2
+        restore || echo "URGENT: could not verify original clocks or buffer. Recheck board." >&2
     fi
     if [ -n "$workdir" ]; then
         rm -f "$workdir/guard"
@@ -264,6 +335,10 @@ prepare_rate() {
         before=$current
         echo "BACKUP"
         echo "$before"
+        if [ "$buffers" = 1 ]; then
+            echo "rx_length=$length"
+            echo "rx_watermark=$water"
+        fi
         echo "END"
         read -r -t 8 ack && [ "$ack" = SAVED ] || fail "Backup not confirmed"
     fi
@@ -311,6 +386,19 @@ for target in $trials; do
     fi
     preflight
     if [ "$mode" = SWEEP ]; then
+        if [ "$buffers" = 1 ]; then
+            requested=$2
+            case "$requested" in 65536|131072|262144|524288) ;; *) fail "Invalid length";; esac
+            wm=$rx/buffer/watermark
+            if [ "$trial" = 1 ]; then
+                water=
+                if [ -e "$wm" ]; then
+                    water=$(cat "$wm") || fail "Cannot read watermark"
+                    case "$water" in ''|*[!0-9]*) fail "Invalid watermark";; esac
+                fi
+            fi
+            if [ -n "$water" ]; then expect "$wm" "$water"; fi
+        fi
         if ! prepare_rate; then
             restore || fail "RESTORE NOT VERIFIED after rate rejection"
             fail "Rate $target rejected or readback mismatch. Original settings verified."
@@ -319,10 +407,20 @@ for target in $trials; do
     if [ "$focus" = 1 ]; then
         cpu_start=$(grep '^cpu[01] ' /proc/stat) || fail "CPU counters unavailable"
     fi
+    if [ "$diag" = 1 ]; then
+        tcpstats() {
+            awk '/^Tcp:|^TcpExt:/ {
+                if ($2 !~ /^[0-9]/) { for(i=2;i<=NF;i++) key[i]=$i }
+                else for(i=2;i<=NF;i++) v[key[i]]=$i
+            } END {print "x" v["RetransSegs"],"x" v["TCPTimeouts"],"x" v["TCPLossProbes"]}' /proc/net/snmp /proc/net/netstat 2>/dev/null || :
+        }
+        net_start=$(tcpstats)
+    fi
     if [ "$affinity" = 1 ]; then
         policy=$1
         shift
-        if ! "$workdir/guard" "$daemon" "$policy"; then
+        if [ "$buffers" = 1 ]; then shift; fi
+        if ! "$workdir/guard" "$daemon" "$policy" $extended; then
             echo GUARD_FAILED
         fi
     else
@@ -340,12 +438,14 @@ for target in $trials; do
         read -r token
     fi
     [ "$token" = DONE ] || exit 1
+    if [ "$diag" = 1 ]; then net_end=$(tcpstats); fi
     if [ "$focus" = 1 ]; then cpu_end=$(grep '^cpu[01] ' /proc/stat) || cpu_end=missing; fi
     sleep 1
     restore || fail "RESTORE NOT VERIFIED. Stop and inspect the board."
     idle
     echo IDLE
     if [ "$focus" = 1 ]; then echo $cpu_start $cpu_end; fi
+    if [ "$diag" = 1 ]; then echo "$net_start"; echo "$net_end"; fi
     if [ "$profile" = 1 ]; then printf '%s\n' "$first" SECOND "$last" END; fi
 done
 '''
@@ -358,19 +458,37 @@ print("SWEEP temporarily changes shared RX/TX clocks. 4, 6, 8, 10, 12.5 MSPS, du
 print("FOCUS uses the same temporary clock changes for 9 dual RX trials at 8/9/10 MSPS.")
 print("PROFILE samples IIOD threads and interrupts in 3 dual RX trials at 9 MSPS.")
 print("AFFINITY compares auto vs CPU 1 at 9 and 10 MSPS. Temporarily pins one new IIOD thread.")
+print("LONG pins a worker to CPU 1 for 8 x 30 s dual RX at 9/10/11/12.5 MSPS. Allow 6 minutes.")
+print("BUFFERS tests 4 temporary RX lengths twice at 10 MSPS, CPU 1, 2 RX, 30 s each. Allow 6 minutes.")
+print("STALLS profiles TCP and host pauses in three 30 s BUFFERS trials.")
+print("FINAL runs 11 x 60 s dual RX at 10 MSPS, varying CPU and buffers. Reserve 13 min.")
 print("Live modes require exclusive access. Restore and verify 2 MSPS after each trial.", flush=True)
 with open('/dev/tty') as tty:
     mode = tty.readline().strip()
 profile = mode == "PROFILE"
-affinity = mode == "AFFINITY"
+diag = mode in ("STALLS", "FINAL")
+buffers = diag or mode == "BUFFERS"
+long_run = buffers or mode == "LONG"
+affinity = mode == "AFFINITY" or long_run
 focus = mode == "FOCUS" or profile or affinity
 policies = ["auto", "cpu1", "cpu1", "auto", "cpu1", "auto", "auto", "cpu1"]
+if long_run:
+    policies = ["cpu1"] * 8
+sizes = [131072, 262144, 65536, 524288, 524288, 65536, 262144, 131072]
 plan = {"CHECK": [0], "GO": [2], "BASELINE": [1, 2, 2, 1], "SWEEP": [2, 1]*5,
-        "FOCUS": [2]*9, "PROFILE": [2]*3, "AFFINITY": [2]*len(policies)}.get(mode)
+        "FOCUS": [2]*9, "PROFILE": [2]*3, "AFFINITY": [2]*8, "LONG": [2]*8, "BUFFERS": [2]*8}.get(mode)
+if diag:
+    sizes = [131072,262144,131072]
+    plan = [2]*3
+if mode == "FINAL":
+    # Rotate auto, pinned control and larger buffer once per position.
+    cases = {"A":("auto",262144),"B":("cpu1",262144),"C":("cpu1",524288),"D":("cpu1",131072)}
+    policies,sizes = zip(*(cases[k] for k in "ABCDBCADCAB"))
+    plan = [2]*len(sizes)
 if not plan:
     sys.exit("Cancelled.")
 if affinity:
-    digest = "ccf2d23e9b77d92edd51176e77f9efb1402601224284d2ae7f3cef0790163438"
+    digest = "b58446854ce95629c4ced76e5f4ee9976eed0d79555acf6603498b4820a4d1c2"
     binary = Path("iio-affinity-armv7").read_bytes()
     if hashlib.sha256(binary).hexdigest() != digest:
         sys.exit("Unexpected ARM helper. No connection made.")
@@ -393,7 +511,11 @@ def require_reply(expected, message):
             print(message, reason, file=f)
         sys.exit(f"{message} {reason}")
 
-if affinity:
+if buffers:
+    rates = [10000000]*len(sizes)
+elif long_run:
+    rates = [9000000, 10000000, 11000000, 12500000, 12500000, 11000000, 10000000, 9000000]
+elif affinity:
     rates = [9000000]*4 + [10000000]*4
 elif profile:
     rates = [9000000]*3
@@ -406,11 +528,21 @@ else:
 operation = "SWEEP" if focus else mode
 trials = " ".join(map(str, rates))
 remote = f"mode={operation}\nfocus={int(focus)}\nprofile={int(profile)}\nlength=\ntrials='{trials}'\n" + remote
-remote = f"affinity={int(affinity)}\n" + remote
+remote = f"extended={'60' if mode=='FINAL' else ''}\ndiag={int(diag)}\naffinity={int(affinity)}\nbuffers={int(buffers)}\n" + remote
 if affinity:
-    remote = f"bytes={len(binary)}\ndigest={digest}\npolicies='{' '.join(policies)}'\n" + remote
+    if buffers:
+        policies_arg = [f"{p} {n}" for p,n in zip(policies, sizes)]
+    else:
+        policies_arg = policies
+    remote = f"bytes={len(binary)}\ndigest={digest}\npolicies='{' '.join(policies_arg)}'\n" + remote
+# Keep SSH exec requests small. Send only the shell program before STAGE.
+program = remote.rstrip("\n").encode("ascii")
+bootstrap = f'''set -eu
+script=$(head -c {len(program)})
+[ "${{#script}}" = {len(program)} ] || exit 1
+exec sh -c "$script"'''
 ssh = subprocess.Popen(["ssh","-T","-o","StrictHostKeyChecking=yes","-o","ConnectTimeout=8",
-                        "root@10.30.200.47",remote], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                        "root@10.30.200.47",bootstrap], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
 def send(token):
     ssh.stdin.write(token + b"\n")
@@ -476,6 +608,15 @@ def measure_guarded(args, policy, detail):
         proc.stdin.write(b"S")
         proc.stdin.flush()
         measured = proc.stdout.readline()
+        while long_run and measured == b"PROGRESS\n":
+            ssh.stdin.write(b"K")
+            ssh.stdin.flush()
+            response = ssh.stdout.readline()
+            if response != b"ALIVE\n":
+                released = response == b"GUARD_FAILED\n"
+                sys.exit("Worker guard failed. Check IIOD affinity before retrying.")
+            signal.alarm(10)
+            measured = proc.stdout.readline()
         ssh.stdin.write(b"R")
         ssh.stdin.flush()
         released = True
@@ -557,6 +698,11 @@ def trial(i, receivers, first_bw):
             os.fsync(backup.fileno())
         send(b"SAVED")
     length = require_reply("READY", f"Preflight failed. Trial {i} did not start.")
+    if buffers:
+        # READY reports the verified idle length. libiio requests the trial length.
+        if length != "262144":
+            sys.exit("Unexpected starting buffer length.")
+        length = str(sizes[i-1])
     signal.alarm(0)
     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     print(f"[{i}/{len(plan)}] {mode}  {target/1e6:g} MSPS  RX length {length}  Receivers {receivers}", flush=True)
@@ -567,7 +713,8 @@ def trial(i, receivers, first_bw):
         with detail.open("x") as f:
             print(stamp, mode, "RX length", length, file=f, flush=True)
             try:
-                args = [sys.executable, "-u", "-c", worker, operation, length, str(receivers), str(result), first_bw, str(target)]
+                args = [sys.executable, "-u", "-c", worker, mode if long_run else operation,
+                        length, str(receivers), str(result), first_bw, str(target)]
                 if affinity:
                     rc, extra = measure_guarded(args, policies[i-1], f)
                 else:
@@ -581,6 +728,13 @@ def trial(i, receivers, first_bw):
         send(b"DONE")
         require_reply("IDLE", "Could not confirm idle state. Stop and check the board.")
         cpu = cpu_load(ssh.stdout.readline().decode()) if focus else {}
+        if diag:
+            a,b = [ssh.stdout.readline().split() for _ in range(2)]
+            for j,k in enumerate(("Retrans","Timeouts","Probes")):
+                cpu[k] = "NA"
+                if len(a)==len(b)==3 and a[j][1:].isdigit() and b[j][1:].isdigit():
+                    d = int(b[j][1:])-int(a[j][1:])
+                    if d>=0: cpu[k]=d
         if profile:
             cpu.update(read_profile(i))
         signal.alarm(0)
@@ -603,6 +757,8 @@ def trial(i, receivers, first_bw):
         return str(row["rf_bandwidth_hz"])
 
 try:
+    ssh.stdin.write(program)
+    ssh.stdin.flush()
     first_bw = ""
     for i, receivers in enumerate(plan, 1):
         first_bw = trial(i, receivers, first_bw)
@@ -610,7 +766,31 @@ try:
         sys.exit("SSH exited with an error. Check the board.")
     if mode != "CHECK":
         print("Completed trials:", log.parent / "results.csv")
-    if affinity:
+    if diag:
+        print("Run CPU Samples MB/s P99_ms Max_ms Stalls Retrans Timeouts Probes MaxRefill_ms HostWait_ms")
+        for r in csv.DictReader((log.parent/"results.csv").open()):
+            gaps=json.loads((log.parent/f"trial-{r['trial']}.json.gaps").read_text())
+            print(r["trial"],r["policy"],r["buffer_samples"],round(float(r["payload_MB_s"]),2),
+                  round(float(r["p99_interval_ms"]),2),
+                  round(float(r["max_refill_interval_ms"]),2),len(gaps),r["Retrans"],r["Timeouts"],r["Probes"],
+                  *(max((g[j] for g in gaps if g[j]!=None),default="-") for j in (1,2)))
+    elif buffers:
+        print("Run Samples MSPS/RX MB/s P50_ms P99_ms Max_ms >=150ms CPU0% CPU1%")
+        with (log.parent / "results.csv").open() as f:
+            for r in csv.DictReader(f):
+                print(r["trial"], r["buffer_samples"], *(round(float(r[k]),3) for k in
+                    ("msps_per_rx","payload_MB_s","median_interval_ms","p99_interval_ms","max_refill_interval_ms")),
+                    r["stalls_150ms"], r["cpu0"], r["cpu1"])
+    elif long_run:
+        print("Run Target MSPS/RX MB/s %target P99_ms Max_ms Slow CPU0% CPU1%")
+        with (log.parent / "results.csv").open() as f:
+            for r in csv.DictReader(f):
+                target = int(r["requested_hz"])/1e6
+                rate = float(r["msps_per_rx"])
+                print(r["trial"], target, round(rate,3), round(float(r["payload_MB_s"]),2),
+                      round(100*rate/target,2), round(float(r["p99_interval_ms"]),2),
+                      round(float(r["max_refill_interval_ms"]),2), r["over_150pct"], r["cpu0"], r["cpu1"])
+    elif affinity:
         comparison()
     elif profile:
         print("MB/s  CPU0% CPU1%  eth0(0/1) NET_RX(0/1) TID:ticks@first>last")

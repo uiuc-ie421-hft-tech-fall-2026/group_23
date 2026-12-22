@@ -48,7 +48,7 @@ with no drops and low latency. Needs no PL changes.
 - [ ] A9. **board** Board-side tuning one knob at a time: IIO buffers, MTU 9000, IRQ affinity, sample packing
   - [x] Profile active IIOD workers and Ethernet interrupts during three dual RX transfers
   - [x] Build and test temporary per-worker CPU affinity and automatic comparisons locally
-  - [ ] Compare default scheduling and CPU 1 on hardware in an exclusive window
+  - [x] Compare default scheduling and CPU 1 on hardware in an exclusive window
 - [ ] A10. **board** Custom zero-copy streamer on the ARM in place of `iiod` (if A9 hits a wall)
 - [ ] A11. **board** End-to-end test with the real channelizer bitstream (**needs B8**)
 

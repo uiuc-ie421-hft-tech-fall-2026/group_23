@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 enum { MAX_TASKS = 64 };
@@ -145,8 +146,31 @@ static int fail(const char *reason) {
     return 1;
 }
 
+// Only a progressing capture may extend the 12-second idle timeout.
+// The original worker identity and mask must hold at every heartbeat.
+static bool wait_release(task leader, task worker, const cpu_set_t *want, int limit) {
+    struct pollfd input = { .fd=STDIN_FILENO, .events=POLLIN };
+    struct timespec start, now;
+    if (clock_gettime(CLOCK_MONOTONIC, &start)) return false;
+    for (int i=0; i<=limit; ++i) {
+        char byte;
+        if (clock_gettime(CLOCK_MONOTONIC, &now)) return false;
+        long left = (limit==16 ? 72000 : 42000) - (now.tv_sec-start.tv_sec)*1000 -
+                    (now.tv_nsec-start.tv_nsec)/1000000;
+        if (left <= 0 || interrupted || poll(&input,1,left < 12000 ? (int)left : 12000) != 1 ||
+            read(STDIN_FILENO,&byte,1) != 1 || interrupted ||
+            !mask_matches(worker, want) || !same_task(leader)) return false;
+        if (byte == 'R') return true;
+        if (byte != 'K' || i == limit) return false;
+        puts("ALIVE");
+        if (fflush(stdout)) return false;
+    }
+    return false;
+}
+
 int main(int argc, char **argv) {
-    if (argc != 3 || (pid = positive_id(argv[1])) < 1 ||
+    const bool extended = argc == 4 && !strcmp(argv[3],"60");
+    if ((!extended && argc != 3) || (pid = positive_id(argv[1])) < 1 ||
         (strcmp(argv[2], "auto") && strcmp(argv[2], "cpu1")))
         return fail("expected IIOD pid and auto or cpu1");
     const bool pin = !strcmp(argv[2], "cpu1");
@@ -187,11 +211,7 @@ int main(int argc, char **argv) {
     bool ok = !interrupted && mask_matches(worker, want);
     if (ok) {
         printf("ACTIVE %s %d %llu %llu\n", argv[2], worker.id, worker.born, ticks);
-        struct pollfd input = { .fd=STDIN_FILENO, .events=POLLIN };
-        char byte;
-        ok = !fflush(stdout) && !interrupted && poll(&input,1,12000) == 1 &&
-             read(STDIN_FILENO,&byte,1) == 1 && byte == 'R' &&
-             mask_matches(worker, want) && same_task(leader);
+        ok = !fflush(stdout) && wait_release(leader, worker, want, extended ? 16 : (pin ? 8 : 0));
     }
     if (pin && !recover(worker,&original,&target)) return fail("RESTORE UNVERIFIED, check worker");
     if (!ok || interrupted || !mask_matches(worker,&original))
