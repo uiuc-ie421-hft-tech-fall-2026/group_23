@@ -228,6 +228,46 @@ bound: one echo, no multipath, and the same model generated and scored the
 data. `tests/test_tracking.py` pins the tracker (one target with misses
 among false alarms) and a short end-to-end run.
 
+## C5: first real capture (2026-12-22, WCIU-TV 527 MHz)
+
+`pluto-capture --lo 527 --rate 2.4 --gain 40 40 --seconds 10` from hft02
+went to `/mnt/hd2/fa26-ie421-grp23/captures/first/run1797913033`.
+Everything below came from `scripts/caf_summary.py` on the first 0.5 s.
+
+- **Capture:** 24.1 M samples per RX with 0 slow buffers. RX1 read −49
+  dBFS rms and RX2 −36 dBFS, with peaks −35 and −21, so nothing clipped.
+  RX1 is about 13 dB weaker on every band `scripts/antenna_check.py` tried
+  (TV, LTE, PCS, 1090). Both inputs have something connected: levels vary
+  20+ dB across bands.
+- **Channels only partly coherent:** the ref/surv correlation peak is
+  |ρ| = 0.46 at a 5-sample lag (2.1 µs). The reference also has a −10 dB
+  self-ambiguity peak at 2.0 µs, so a strong ~600 m multipath or a second
+  emitter is in the reference channel.
+- **ECA removed only 3.7 dB** with 32 taps, and 4.1 dB with 160 taps. It
+  needs 40+ dB. With 160 taps, the 5–20 km zero-Doppler clutter peaks
+  inside the window disappear. What remains is at 0 delay with −2.6 to
+  −3 Hz Doppler, plus ±120 Hz sidebands at 0 delay. That points to a
+  time-varying difference between the channels, which a static ECA can't
+  remove:
+  - the ~3 Hz could be slow phase drift;
+  - 120 Hz is twice the mains frequency, so something is modulating the
+    signal at 120 Hz: lighting, a power supply, or the setup itself.
+- **No moving targets yet.** The other zero-Doppler peaks out to 29 km are
+  stationary clutter or waveform structure.
+
+Before the next capture:
+1. Find out what the antennas are and where they point. The board was
+   tuned to GPS L1 (1574.92 MHz) when we arrived, so another group may
+   have a GPS antenna on it.
+2. Test coherence with one antenna split into both RX: |ρ| should be
+   about 1.
+3. Try short-batch ECA (`--batch 0.05`) to follow the ~3 Hz drift, and
+   swap the ref/surv roles (RX2 is stronger).
+4. Then use a longer CPI and look away from 0 Hz.
+
+We restored the board to the other group's LO and rate afterwards
+(1574.919998 MHz, 2 MS/s). Its gain mode was not restored.
+
 ## C4 public datasets (Dec 2026)
 
 Nothing usable was found:
