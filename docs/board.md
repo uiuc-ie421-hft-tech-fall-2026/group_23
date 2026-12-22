@@ -24,7 +24,8 @@ settings change.
 ## Network
 
 - `eth0`: Zynq GEM0 (`ethernet@e000b000`), external RGMII PHY at MDIO 1
-  (RTL8211E/F class), DHCP. Last seen at `10.30.200.22` on the lab network.
+  (RTL8211E/F class), DHCP. Seen at `10.30.200.22` during inspection and at
+  `10.30.200.47` from hft02 (2026-12-21). It's DHCP, so check the address each session.
 - `usb0`: USB gadget, static `192.168.2.1` (stock Pluto).
 
 ## Firmware (`/opt/VERSIONS`)
@@ -98,7 +99,51 @@ every capture.
 ## Remote access
 
 The whole team works remotely (Oviyan is in India, about 11.5 h ahead of
-Chicago), so the board is used over the network. That means:
+Chicago), so the board is used over the network.
+
+**Path (2026-12-21):** browser → Guacamole → SSH session on the lab host
+**hft02** → `ssh root@10.30.200.47` (the Pluto+). Guacamole itself is
+the standard Apache gateway for browser-based remote access. The hft02
+setup is the course's own, so we have no direct SSH or VPN from home.
+In practice:
+
+- Everything that talks to the board (`iio_*`, `pluto-radar-capture`, iperf3)
+  runs **on hft02**, with `--uri ip:10.30.200.47`.
+- Copy and paste go through Guacamole's side menu (Ctrl+Alt+Shift).
+  Getting files out depends on whether its file-transfer drawer is enabled
+  for hft02. If it isn't, move code in with `git pull` on hft02 and results
+  out with `git push` (small files only).
+
+What hft02 has, per Oviyan's read-only inspection on 2026-12-21:
+- Ubuntu x86-64, 2× Xeon E5-2643 v3 (24 threads, 2 NUMA nodes), 62 GiB
+  RAM, about 25 GiB free in home.
+- Python 3.10, `iperf3`, native libiio **0.23** (no IIO command-line
+  tools), no `uv`.
+- Other groups use the same board, so coordinate a window before captures
+  or setting changes.
+
+From Prof. Lariviere on Discord, 2026-12-20:
+- **Put data on `/mnt/hd2/fa26-ie421-grp23`.** `/home` on hft02 has
+  very little space.
+- **The team also has hft06** through Guacamole: 16 cores up to 5.8 GHz,
+  with Vivado 2024.2 and 2025.1 installed. Build FPGA designs there.
+- **hft02 has an Alveo U55C** that XRT should control. As of 2026-12-20
+  evening, `xrt-smi examine` showed zero devices on hft02. The professor
+  may move us to another machine for it.
+- **He'd rather the channelizer target the U55C than the Pluto+** ("there
+  isn't 'one' Pluto+"). It should be Vitis/XRT compatible so it loads in
+  the standard shell, taking data to and from the host over PCIe. AMD's
+  official GitHub examples of adding custom IP to an XRT shell design are
+  the starting point. Jaymil has the PFB built on hft06.
+- He was burning a microSD with a new board image.
+- Jaymil confirmed `ssh root@10.30.200.47` from hft02 reaches the Pluto+.
+
+Probe from hft02 (2026-12-21): the board still runs v0.37-dirty (not the
+new image yet). The LO range is still `[325000000 1 3800000000]` on both
+LOs, so FM is unreachable. RX sampling range is 520,833 S/s to 30.72 MS/s.
+pyadi-iio with pylibiio 0.25 works against hft02's libiio 0.23.
+
+That means:
 
 - **Throughput and host tuning (A3, A7–A9) must run on a host on the same
   LAN as the board.** Measuring from home measures the home connection.
@@ -114,10 +159,12 @@ The step-by-step plan for the first session is in `docs/board-session.md`.
 Most important first. 1–3 decide whether remote work is practical; 4–5
 decide whether FM capture is possible at all.
 
-1. **Access path.** SSH via VPN, Tailscale or a jump host? Do we get both
-   the board (shell and `iiod`) and a lab host on the same LAN?
-2. **Lab host.** Is there one next to the board, with a GbE NIC we can tune
-   (sudo for `ethtool`, IRQ affinity, `isolcpus`) and disk for captures?
+1. ~~Access path.~~ Answered: Guacamole → hft02 → `root@10.30.200.47`.
+   Still open: can we get file transfer, or plain SSH to hft02?
+2. **Lab host (hft02).** Do we have sudo there to tune the NIC
+   (`ethtool`, IRQ affinity, `isolcpus`) and install `libiio-utils`?
+   (Storage is answered: `/mnt/hd2/fa26-ie421-grp23`.) Why does
+   `xrt-smi` see no U55C on hft02?
 3. **What we can't do remotely.** Who reboots or power-cycles (is there a
    smart plug or remote reset)? What's the recovery plan for a failed
    flash? Can we change U-Boot settings ourselves?
@@ -134,6 +181,6 @@ decide whether FM capture is possible at all.
 8. **How the 50 MB/s was measured** (tool, buffer size, 1 or 2 RX), to log
    it as the A baseline.
 9. **Access window.** How long do we have it, and which slots? Other
-   projects use the boards.
+   projects use the same board (Oviyan saw them on it on 2026-12-21).
 10. **Overlap and deliverables.** What is Manavi working on, and what are
     the deadline and the expected demo?

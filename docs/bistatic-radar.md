@@ -116,9 +116,55 @@ What this means:
 - **Excess range reaches about 100 km** for east-flow arrivals. At 400 kS/s
   that is about 135 delay bins; `pluto-caf` now defaults to 120 km.
 - Not modelled: terrain/buildings (line of sight), multipath clutter, antenna
-  patterns, and real bistatic RCS. Station ERPs for most stations still need
-  looking up in FCC LMS; runway positions are approximated from the airport
-  reference point.
+  patterns, and real bistatic RCS. Runway positions are approximated from
+  the airport reference point.
+
+### Illuminators: FCC data, and ATSC TV as an alternative
+
+`STATIONS` now comes from FCC licence records. They were retrieved
+2026-12-19 from the contours API, `geo.fcc.gov/api/contours/entity.json`,
+because the legacy `fmq`/`tvq` pages are down for maintenance. Each
+station has its ERP, antenna coordinates, radiation-centre height and file
+number. Run `pluto-geometry --list-stations` to see them all.
+
+- **FM:** 17 stations. Most are on Willis (41.87892, −87.63561) or Hancock
+  (41.89892, −87.62310) at 3.3–8.3 kW. WDRV is on the Aon Center. WPWX
+  (92.3, 50 kW) is in Hammond, IN, 30 km south-east, which gives a second,
+  very different baseline.
+- **ATSC (UHF):** 8 stations using post-repack channels (RF 18–35,
+  497–599 MHz). WCIU-TV (RF 23, 527 MHz) runs 1000 kW, and WGN-TV and
+  WGBO-DT run about 640 kW. Records still on pre-repack channels (RF 38–51)
+  are left out.
+
+The noise model now adds the receiver's noise figure to the urban noise
+(F = Fa + Frx − 1, with Frx = 4 dB). At FM, urban noise dominates (22.5 dB).
+At UHF, the ITU city curve extrapolates to about 0 dB, so the receiver
+dominates (about 4.6 dB).
+
+The results below are for O'Hare west-flow arrivals, with a 0.5 s CPI and
+10 m² RCS. The RCS is held the same at UHF for comparison.
+
+| Site | WBEZ (FM) SNR | WCIU-TV (ATSC) SNR | Direct/echo (both) | Range resolution |
+|---|---|---|---|---|
+| Rosemont | 35–71 dB | 58–96 dB | 48–85 dB | FM 2 km, ATSC 56 m (125 m at 2.4 MS/s) |
+| Jefferson Park | 35–60 dB | 60–85 dB | 62–87 dB | |
+| UIC | 29–44 dB | 54–67 dB | 90–113 dB | |
+
+- **TV gives about 23 dB more echo SNR** at every site, from roughly 22 dB
+  of ERP and about 18 dB lower noise, minus 15 dB of extra path loss at
+  5.8× the frequency.
+- **TV gives about 35× finer range resolution.** Bandwidth doesn't change
+  post-CPI SNR (that is Pr·T/kTF); it only sets resolution.
+- **The direct-to-echo ratio is the same**, since it depends only on
+  geometry. Site choice still matters just as much.
+- **TV is also reachable today.** All of these channels are above the
+  board's current 325 MHz LO floor.
+- Caveats:
+  - 8-VSB has a pilot tone and periodic segment and field syncs. These put
+    sidelobes on the ambiguity function. Notch the pilot and check the
+    self-ambiguity of a real capture before trusting detections.
+  - Doppler is 5.8× larger, about ±290 Hz instead of ±50 Hz, so set
+    `pluto-caf --max-doppler` to match.
 
 ## C3c: ECA at realistic direct-path levels (`python -m pluto_channelizer.eca_stress`)
 
@@ -181,6 +227,87 @@ interpolation it was 125 m (the 750 m cells). This is an idealized upper
 bound: one echo, no multipath, and the same model generated and scored the
 data. `tests/test_tracking.py` pins the tracker (one target with misses
 among false alarms) and a short end-to-end run.
+
+## C5: first real capture (2026-12-22, WCIU-TV 527 MHz)
+
+`pluto-radar-capture --lo 527 --rate 2.4 --gain 40 40 --seconds 10` from hft02
+went to `/mnt/hd2/fa26-ie421-grp23/captures/first/run1797913033`.
+Everything below came from `scripts/caf_summary.py` on the first 0.5 s.
+
+- **Capture:** 24.1 M samples per RX with 0 slow buffers. RX1 read −49
+  dBFS rms and RX2 −36 dBFS, with peaks −35 and −21, so nothing clipped.
+  RX1 is about 13 dB weaker on every band `scripts/antenna_check.py` tried
+  (TV, LTE, PCS, 1090). Both inputs have something connected: levels vary
+  20+ dB across bands.
+- **Channels only partly coherent:** the ref/surv correlation peak is
+  |ρ| = 0.46 at a 5-sample lag (2.1 µs). The reference also has a −10 dB
+  self-ambiguity peak at 2.0 µs, so a strong ~600 m multipath or a second
+  emitter is in the reference channel.
+- **ECA removed only 3.7 dB** with 32 taps, and 4.1 dB with 160 taps. It
+  needs 40+ dB. With 160 taps, the 5–20 km zero-Doppler clutter peaks
+  inside the window disappear. What remains is at 0 delay with −2.6 to
+  −3 Hz Doppler, plus ±120 Hz sidebands at 0 delay. That points to a
+  time-varying difference between the channels, which a static ECA can't
+  remove:
+  - the ~3 Hz could be slow phase drift;
+  - 120 Hz is twice the mains frequency, so something is modulating the
+    signal at 120 Hz: lighting, a power supply, or the setup itself.
+- **No moving targets yet.** The other zero-Doppler peaks out to 29 km are
+  stationary clutter or waveform structure.
+
+Before the next capture:
+1. Find out what the antennas are and where they point. The board was
+   tuned to GPS L1 (1574.92 MHz) when we arrived, so another group may
+   have a GPS antenna on it.
+2. Test coherence with one antenna split into both RX: |ρ| should be
+   about 1.
+3. Try short-batch ECA (`--batch 0.05`) to follow the ~3 Hz drift, and
+   swap the ref/surv roles (RX2 is stronger).
+4. Then use a longer CPI and look away from 0 Hz.
+
+We restored the board to the other group's LO and rate afterwards
+(1574.919998 MHz, 2 MS/s). Its gain mode was not restored.
+
+### Follow-up the same night (remote only)
+
+`scripts/coherence_check.py` on all 10 s fitted the complex gain g between
+channels in 1 ms blocks:
+
+- **The receivers are in sync.** The phase between RX1 and RX2 rotates at
+  −0.001 Hz, with 4° rms wander over 10 s, and |g| varies by 8%. The
+  earlier "~3 Hz drift" was a small fluctuation (a line in g's spectrum),
+  not a frequency offset. Shared LO and clock behave as expected.
+- **The antennas see different signals.** Coherence is 0.49 in every
+  block (5–95%: 0.43–0.53). Best cancellation on 0.25 s, against the
+  40+ dB needed:
+
+  | ECA variant | dB removed |
+  |---|---|
+  | causal 32 taps, one solve | 3.7 |
+  | causal 32, 1 ms batches | 4.4 |
+  | two-sided −16..+47 taps | 6.4 |
+  | two-sided, 10 ms batches | **8.1** |
+  | + Doppler taps ±3, ±6 Hz | 6.1 |
+  | + Doppler taps ±120 Hz | 5.5 |
+  | swapped roles (RX2 as ref) | 5.2 |
+
+  Two-sided taps help, so part of the surveillance signal arrives *before*
+  the reference's main path.
+- **Spectrum** (`scripts/spectrum.py`, 1 s at 8 MS/s centred at 530 MHz):
+  - RX1 is about 18 dB below RX2 across 526–534 MHz.
+  - RF 24 (530–536) is occupied too, so there's no empty band in view.
+    The guard dip at 530 MHz shows both inputs at least ~12 dB above
+    their floor, so RX1's noise isn't what limits coherence.
+  - RX1 has narrow extra lines at about **526.96, 527.41 and
+    528.76 MHz** that RX2 doesn't have. That's local interference on
+    RX1's antenna or cable, and two of the three sit inside the 2.4 MS/s
+    capture.
+
+Conclusion: the radio is fine. The two antennas aren't seeing the same
+TV signal: different antenna type, polarisation or placement, with RX1
+also picking up local interference. Next steps need someone in the lab:
+identify the antennas, give the reference a clean view of Willis, or
+split one antenna into both inputs to confirm |ρ| ≈ 1.
 
 ## C4 public datasets (Dec 2026)
 

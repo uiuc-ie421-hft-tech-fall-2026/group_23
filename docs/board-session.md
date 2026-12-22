@@ -3,16 +3,32 @@
 An ordered checklist for the first session with a Pluto+, done over Zoom +
 SSH. Do the items in order: each one unblocks the next. Write answers into
 `docs/board.md` and measurements into `docs/tuning.md` as you go.
-Replace `BOARD` with the board's address (last seen at `10.30.200.22`) and
-`LABHOST` with the lab machine on the same LAN.
-
-## 0. Before the call (on your machine)
+Every command runs **on hft02** (reached through Guacamole, see
+`docs/board.md`). `BOARD` is the Pluto+, currently `10.30.200.47`; it's
+DHCP, so confirm it each session. The board is shared, so agree a time
+window first. Captures go on the group disk, not `/home`:
 
 ```sh
-sudo xbps-install -S libiio libiio-tools iperf3     # Void; apt: libiio-utils iperf3
-uv sync --extra sdr --extra plot                    # pyadi-iio + matplotlib
-iio_info -u ip:BOARD | head                         # only works once we can reach the board
+C=/mnt/hd2/fa26-ie421-grp23/captures && mkdir -p $C
 ```
+
+## 0. One-time setup on hft02 (no root needed)
+
+hft02 has Python 3.10 and no `uv`; we need 3.11+. `uv` installs into
+`~/.local/bin` and fetches its own Python:
+
+```sh
+curl -LsSf https://astral.sh/uv/install.sh | sh && . ~/.local/bin/env
+git clone https://github.com/AamindMandragora/pluto-channelizer && cd pluto-channelizer
+git checkout advay/illuminators                     # or main, once the stack is merged
+uv sync --extra sdr --extra plot
+uv run python -c "import adi, iio; print(iio.version)"   # should print libiio (0, 23, ...)
+```
+
+hft02's libiio is 0.23, and we lock pylibiio 0.25. That pair works:
+`pluto-radar-capture --probe-only` ran from hft02 on 2026-12-21. To get the
+repo onto hft02, use a read-only deploy key, since the repo is private. If the host has no `iio_info`/`iio_readdev`, use the Python
+equivalents in steps 1 and 3, or ask for `libiio-utils`.
 
 Ask first (see "Open questions" in `docs/board.md`): how we reach the board
 and the lab host, who can power-cycle it, whether we may touch U-Boot, and
@@ -48,12 +64,26 @@ ssh root@BOARD 'fw_printenv attr_name attr_val compatible mode'   # record the c
 Record the before and after values and the new `frequency_available` in
 `docs/board.md`.
 
-**If the LO can't go below 325 MHz today:** use digital TV instead.
-Chicago's ATSC UHF stations (470–608 MHz) also transmit from Willis and
-Hancock, are continuous, and are wideband (6 MHz). A 2.4 MS/s slice is
-enough for CAF and gives better range resolution than FM. Capture at an
-ATSC channel centre and run `pluto-caf` on the wideband files directly
-(skip `pluto-narrow`).
+**If the LO can't go below 325 MHz today:** use digital TV instead. Chicago's
+ATSC UHF stations also transmit from Willis and Hancock. Their signals are
+continuous and about 6 MHz wide. Run `pluto-geometry --list-stations` to
+see them.
+
+The best choice is **WCIU-TV, RF 23, 527 MHz, 1000 kW, Willis**. WGN-TV
+(RF 19, 503 MHz, 645 kW) is the backup. On paper this gives about 23 dB
+more echo SNR than FM and 125 m range resolution at 2.4 MS/s (see
+`docs/bistatic-radar.md`).
+
+```sh
+uv run pluto-radar-capture --uri ip:BOARD --lo 527 --rate 2.4 --gain 20 20 --refclk <source> --seconds 30 --out $C/atsc
+R=$(ls -d $C/atsc/run* | tail -1)
+uv run --extra plot pluto-caf $R/rx0_ch000.sigmf-meta $R/rx1_ch000.sigmf-meta \
+    --cpi 0.5 --max-doppler 400 --plot caf_atsc.png
+```
+
+There's no `pluto-narrow` step, because the 2.4 MS/s slice is used as-is.
+Look at the direct-path-only CAF first. The 8-VSB pilot and syncs make
+sidelobes, and we need to see them before reading any detection.
 
 ## 3. Link ceiling and throughput baseline (A7, A8: Oviyan's stream; run on LABHOST)
 
@@ -72,7 +102,7 @@ and with only voltage0/voltage1 (1 RX). Log each row in `docs/tuning.md`
 ## 4. RX health and coherence (before trusting any radar capture)
 
 ```sh
-uv run pluto-radar-capture --uri ip:BOARD --lo 90.8 --rate 2.4 --gain 30 30 --seconds 2 --out captures/health
+uv run pluto-radar-capture --uri ip:BOARD --lo 90.8 --rate 2.4 --gain 30 30 --seconds 2 --out $C/health
 ```
 
 - Compare `level.rx0` and `level.rx1` in the output. Equal antennas
@@ -91,8 +121,8 @@ station sits away from DC/LO leakage. Pick gains so `peak_dbfs` is about
 
 ```sh
 uv run pluto-radar-capture --uri ip:BOARD --ssh-host BOARD --lo 90.8 --rate 2.4 --gain 30 30 \
-    --refclk <source> --seconds 30 --out captures/c5
-R=$(ls -d captures/c5/run* | grep -v _ | tail -1)     # the run directory pluto-radar-capture just wrote
+    --refclk <source> --seconds 30 --out $C/c5
+R=$(ls -d $C/c5/run* | grep -v _ | tail -1)     # the run directory pluto-radar-capture just wrote
 uv run pluto-narrow --station 91.5 $R/rx0_ch000.sigmf-meta $R/rx1_ch000.sigmf-meta   # writes ${R}_915/
 uv run --extra plot pluto-caf ${R}_915/rx0_ch000.sigmf-meta ${R}_915/rx1_ch000.sigmf-meta \
     --cpi 1.0 --plot caf_c5.png
@@ -109,4 +139,4 @@ sit at an excess range and Doppler that `pluto-geometry` can explain.
 - Answers to the open questions → `docs/board.md`.
 - Commands that worked, and the U-Boot values before and after → `docs/board.md`.
 - Throughput rows → `docs/tuning.md`.
-- Where the captures live on LABHOST (they're too big for git).
+- Where the captures live (under `/mnt/hd2/fa26-ie421-grp23`; they're too big for git).

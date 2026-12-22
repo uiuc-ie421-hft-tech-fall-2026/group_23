@@ -11,8 +11,8 @@ reference point (default: Willis Tower). Conventions match Radar Toolbox's
 bistaticFreeSpacePath: excess range = R_tx->tgt + R_tgt->rx - baseline,
 Doppler = -(dR1/dt + dR2/dt) / lambda (negative when the path lengthens).
 
-Station and runway data are approximate (see STATIONS/AIRPORTS notes);
-check FCC LMS and FAA charts before relying on them.
+Station data is from FCC records (see STATIONS); runway positions are
+approximate (from the airport reference point): check FAA charts.
 """
 
 from __future__ import annotations
@@ -66,9 +66,14 @@ class ENU:
         return self.R @ (s.ecef() - self.o)
 
 
-# --- illuminators: antenna sites and stations (ERP None = not looked up yet) ---
-WILLIS = Site("Willis Tower", 41.8789, -87.6359, 180 + 520)     # ground ~180 m MSL, antennas ~520 m up
-HANCOCK = Site("Hancock Center", 41.8988, -87.6229, 180 + 440)
+# --- illuminators ---
+# From the FCC contours API (geo.fcc.gov/api/contours/entity.json), retrieved
+# 2026-12-19. Main licence records only (auxiliary "BX..." records skipped).
+# Site h = antenna radiation centre above mean sea level (rcamsl).
+WILLIS = Site("Willis Tower", 41.87892, -87.63561, 655)
+HANCOCK = Site("Hancock Center", 41.89892, -87.62310, 606)
+
+FM_BW, ATSC_BW = 150e3, 5.38e6      # occupied bandwidth: sets range resolution (c/B), not post-CPI SNR
 
 
 @dataclass(frozen=True)
@@ -77,20 +82,58 @@ class Station:
     freq_hz: int
     site: Site
     erp_w: float | None
+    kind: str = "fm"                # "fm" or "atsc" (ATSC 1.0 8-VSB unless noted)
     note: str = ""
 
+    @property
+    def bandwidth_hz(self) -> float:
+        return ATSC_BW if self.kind == "atsc" else FM_BW
 
-STATIONS = {s.call: s for s in [
-    Station("WBBM-FM", 96_300_000, WILLIS, 3300, "ERP per Wikipedia"),
-    Station("WGCI-FM", 107_500_000, WILLIS, 3700, "ERP per Wikipedia"),
-    Station("WBEZ", 91_500_000, HANCOCK, 5700, "ERP per Wikipedia"),
-    Station("WLIT-FM", 93_900_000, WILLIS, None),
-    Station("WLS-FM", 94_700_000, WILLIS, None),
-    Station("WFMT", 98_700_000, WILLIS, None),
-    Station("WKSC-FM", 103_500_000, WILLIS, None),
-    Station("WXRT", 93_100_000, HANCOCK, None),
-    Station("WKQX", 101_100_000, HANCOCK, None),
-]}
+
+def _w(h):  # Willis antenna at a given height
+    return Site("Willis Tower", 41.87892, -87.63561, h)
+
+
+def _h(h):
+    return Site("Hancock Center", 41.89892, -87.62310, h)
+
+
+_FM = [  # call, MHz, kW, site, FCC file number
+    ("WBEZ", 91.5, 5.7, _h(605.7), "BLED-20101206AAE"),
+    ("WPWX", 92.3, 50, Site("Hammond, IN", 41.63059, -87.52782, 333), "BMLH-20110815ACZ"),
+    ("WXRT", 93.1, 6.7, _h(579), "BLH-19810930AF"),
+    ("WLIT-FM", 93.9, 4.0, _w(663), "BMLH-20140908AEF"),
+    ("WCHI-FM", 95.5, 5.3, _h(606), "BLH-20150622AFL"),
+    ("WBBM-FM", 96.3, 3.3, _w(655), "BLH-20100517AFR"),
+    ("WDRV", 97.1, 8.3, Site("Aon Center", 41.88503, -87.62172, 542), "BLH-20090921ABG"),
+    ("WFMT", 98.7, 6.0, _w(651), "BMLH-20090415AAX"),
+    ("WUSN", 99.5, 5.7, _h(606), "BLH-20030611AAT"),
+    ("WSHE-FM", 100.3, 5.7, _h(606), "BLH-20030702AAW"),
+    ("WKQX", 101.1, 5.7, _h(606), "BMLH-20110629BQS"),
+    ("WTMX", 101.9, 4.2, _w(657), "BLH-20020722ABF"),
+    ("WVAZ", 102.7, 3.8, _h(606), "BLH-20150622AFI"),
+    ("WKSC-FM", 103.5, 4.3, _w(653), "BLH-20010413AAM"),
+    ("WOJO", 105.1, 5.7, _h(606), "BLH-20030616ACT"),
+    ("WCFS-FM", 105.9, 4.1, _w(661), "BMLH-20011101AAC"),
+    ("WGCI-FM", 107.5, 3.7, _w(653), "BLH-20010413AAL"),
+]
+# UHF TV with post-repack (LMS) records only; centre = 470 + 6 (RF - 14) + 3 MHz.
+# Stale pre-repack records (RF 38-51, e.g. WLS-TV, WTTW, WPWR, WSNS) are left out.
+_TV = [  # call, RF channel, kW, site
+    ("WMEU-CD", 18, 15, _w(650.2)),
+    ("WGN-TV", 19, 645, _w(677.3)),
+    ("WWME-CD", 20, 15, _w(623.4)),
+    ("WJYS", 21, 140, _w(689.5)),
+    ("WCIU-TV", 23, 1000, _w(653.4)),
+    ("WEDE-CD", 28, 2.84, _w(625.4)),
+    ("WCPX-TV", 34, 400, _w(689.5)),
+    ("WGBO-DT", 35, 635, _h(583)),
+]
+
+STATIONS = {s.call: s for s in
+            [Station(c, int(round(f * 1e6)), site, kw * 1e3, "fm", fn) for c, f, kw, site, fn in _FM]
+            + [Station(c, (470 + 6 * (rf - 14) + 3) * 1_000_000, site, kw * 1e3, "atsc", f"RF {rf}")
+               for c, rf, kw, site in _TV]}
 
 
 # --- airports: runway thresholds approximated from the airport reference point ---
@@ -146,7 +189,11 @@ def bistatic(tx: np.ndarray, rx: np.ndarray, pos: np.ndarray, vel: np.ndarray, f
 
 
 def urban_noise_figure_db(freq_hz: float) -> float:
-    """ITU-R P.372 man-made noise, 'city' curve: Fa = 76.8 - 27.7 log10(f/MHz) dB above kT0."""
+    """ITU-R P.372 man-made noise, 'city' curve: Fa = 76.8 - 27.7 log10(f/MHz) dB above kT0.
+
+    The curve is specified to 250 MHz; at UHF this extrapolates to Fa ~ 0 dB, so
+    the receiver noise figure (LinkBudget.rx_nf_db) dominates there.
+    """
     return 76.8 - 27.7 * np.log10(freq_hz / 1e6)
 
 
@@ -155,8 +202,9 @@ class LinkBudget:
     erp_w: float
     rcs_m2: float = 10.0          # airliner, bistatic, FM band: order of 10-20 dBsm
     rx_gain_dbi: float = 7.0      # small Yagi on the surveillance channel
-    noise_figure_db: float | None = None   # None = urban man-made noise at freq
-    bandwidth_hz: float = 150e3   # occupied FM bandwidth
+    noise_figure_db: float | None = None   # None = urban man-made noise + receiver NF
+    rx_nf_db: float = 4.0         # receiver (AD9361 + LNA) noise figure
+    bandwidth_hz: float = 150e3   # processed bandwidth (FM ~150 kHz; ATSC up to 5.38 MHz)
     cpi_s: float = 0.5
     losses_db: float = 6.0        # cabling, polarisation, processing
 
@@ -165,7 +213,10 @@ def budget(b: LinkBudget, r1, r2, baseline, freq_hz) -> dict:
     lam = C / freq_hz
     g = 10 ** (b.rx_gain_dbi / 10)
     loss = 10 ** (b.losses_db / 10)
-    nf = urban_noise_figure_db(freq_hz) if b.noise_figure_db is None else b.noise_figure_db
+    if b.noise_figure_db is None:     # external (man-made) + receiver noise factors add: F = Fa + Frx - 1
+        nf = 10 * np.log10(10 ** (urban_noise_figure_db(freq_hz) / 10) + 10 ** (b.rx_nf_db / 10) - 1)
+    else:
+        nf = b.noise_figure_db
     noise = K_BOLTZ * T0 * 10 ** (nf / 10) * b.bandwidth_hz
     p_echo = b.erp_w * g * lam ** 2 * b.rcs_m2 / ((4 * np.pi) ** 3 * r1 ** 2 * r2 ** 2 * loss)
     p_direct = b.erp_w * g * lam ** 2 / ((4 * np.pi * baseline) ** 2 * loss)  # worst case: direct in main lobe
@@ -185,9 +236,11 @@ def analyse(rx: Site, station: Station, approach: Approach, **kw) -> dict:
     out = {"t_s": track.t, **geo, "dist_to_touchdown_km": np.linalg.norm(
         track.pos[:, :2] - frame(approach.threshold)[:2], axis=1) / 1e3}
     if station.erp_w is not None:
-        out.update(budget(LinkBudget(station.erp_w, **{k: v for k, v in kw.items() if k in
-                                                         ("rcs_m2", "rx_gain_dbi", "cpi_s")}),
+        lb = {k: v for k, v in kw.items() if k in ("rcs_m2", "rx_gain_dbi", "cpi_s", "rx_nf_db")}
+        lb["bandwidth_hz"] = kw.get("bandwidth_hz") or station.bandwidth_hz
+        out.update(budget(LinkBudget(station.erp_w, **lb),
                           geo["r1_m"], geo["r2_m"], geo["baseline_m"], station.freq_hz))
+    out["range_resolution_m"] = 299_792_458.0 / (kw.get("bandwidth_hz") or station.bandwidth_hz)
     return out
 
 
@@ -200,6 +253,8 @@ def summary(a: dict) -> dict:
         s["snr_db_after_cpi"] = [float(a["snr_db"].min()), float(a["snr_db"].max())]
         s["direct_to_echo_db"] = [float(a["direct_to_echo_db"].min()), float(a["direct_to_echo_db"].max())]
         s["noise_figure_db"] = float(a["noise_figure_db"])
+    if "range_resolution_m" in a:
+        s["range_resolution_m"] = float(a["range_resolution_m"])
     return s
 
 
@@ -210,17 +265,27 @@ def parse_site(s: str) -> Site:
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description="Bistatic geometry and link budget for a candidate receiver site.")
-    ap.add_argument("--rx", required=True, type=parse_site, metavar="LAT,LON,H_M",
+    ap.add_argument("--rx", type=parse_site, metavar="LAT,LON,H_M",
                     help="receiver site, height in m above sea level including the mast")
     ap.add_argument("--station", default="WBEZ", choices=sorted(STATIONS))
     ap.add_argument("--approach", default="ORD-west-flow", choices=sorted(APPROACHES))
     ap.add_argument("--start-km", type=float, default=30.0)
     ap.add_argument("--rcs", type=float, default=10.0, help="target RCS, m^2")
     ap.add_argument("--cpi", type=float, default=0.5)
+    ap.add_argument("--bandwidth", type=float, help="processed bandwidth, Hz (default: FM 150 kHz, ATSC 5.38 MHz). "
+                                                     "Sets range resolution only: post-CPI SNR is Pr*T/(kTF)")
+    ap.add_argument("--list-stations", action="store_true")
     ap.add_argument("--plot", help="save range/Doppler/SNR vs time (needs the plot extra)")
     a = ap.parse_args(argv)
+    if a.list_stations:
+        for s in sorted(STATIONS.values(), key=lambda s: s.freq_hz):
+            print(f"{s.call:8} {s.freq_hz / 1e6:7.1f} MHz {s.kind:4} {s.erp_w / 1e3:7.1f} kW  {s.site.name:15} "
+                  f"{s.site.h:6.1f} m AMSL  {s.note}")
+        return
+    if a.rx is None:
+        ap.error("--rx is required")
     st, app = STATIONS[a.station], APPROACHES[a.approach]
-    res = analyse(a.rx, st, app, start_km=a.start_km, rcs_m2=a.rcs, cpi_s=a.cpi)
+    res = analyse(a.rx, st, app, start_km=a.start_km, rcs_m2=a.rcs, cpi_s=a.cpi, bandwidth_hz=a.bandwidth)
     print(json.dumps({"station": st.call, "freq_mhz": st.freq_hz / 1e6, "tx": st.site.name,
                       "approach": app.name, **summary(res)}, indent=1))
     if a.plot:

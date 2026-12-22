@@ -63,6 +63,12 @@ with no drops and low latency. Needs no PL changes.
 Goal: extract N chosen FM channels in the PL so the link carries only those.
 Nearly all of it runs in simulation against `pfb.py`.
 
+**Direction change (Prof. Lariviere, 2026-12-20):** he prefers the channelizer
+on the **Alveo U55C** over the Pluto+, as a Vitis/XRT-compatible kernel in
+the standard shell, with data to and from the host over PCIe. Build it on
+hft06; the U55C is on hft02 (currently not visible to `xrt-smi`). Jaymil
+owns this stream, so B5–B9 are his to re-plan. See `docs/board.md`.
+
 - [ ] B5. Vivado project from the ADI `projects/pluto` HDL reference, retargeted to the 7020; build the stock design unchanged
 - [ ] B7. Packetizer emitting I3, simulated against A2's receiver parser
 - [ ] B8. **board** Integrate into the ADI design and run on the Pluto+
@@ -74,7 +80,8 @@ Goal: detect aircraft using FM broadcast as the illuminator. Starts in MATLAB
 on synthetic data.
 
 - [ ] C3e. Turn bistatic range (+ AoA from the 2-element surveillance array, or a second station) into positions with `bistaticposest`; compare to ADS-B once C7 has data
-- [ ] C2b. Pick the receiver site with `pluto-geometry` (far from the towers, view of the approach, roof access); look up ERPs in FCC LMS for the rest of the stations
+- [ ] C2b. Pick the receiver site with `pluto-geometry` (far from the towers, view of the approach, roof access). Station data is now from FCC records, including ATSC
+- [ ] C5b. ATSC illuminator path: notch the 8-VSB pilot and measure the self-ambiguity of a real WCIU-TV capture (sync sidelobes) before detection; usable now, since UHF is inside the current LO range
 - [ ] C5. **board** Two-channel (ref + surveillance) capture of one station at ~1–2.5 MSPS with stock firmware (needs a board with working RX1 + RX2, FM antennas left connected, and A6a)
 - [ ] C6. **board** Cross-ambiguity function on real captures
 - [ ] C7. ADS-B ground truth at 1090 MHz: ask for Prof. Lariviere's multichannel ADS-B recordings first, otherwise an RTL-SDR
