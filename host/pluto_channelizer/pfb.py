@@ -1,49 +1,62 @@
-"""Reference critically sampled polyphase filter bank (PFB) channelizer.
-
-This is the golden model the FPGA implementation is checked against: clear
-rather than fast. A wideband complex input at fs is split into M equally
-spaced channels, each decimated by M, so channel k is centred at k*fs/M
-(FFT bin order, so channels k >= M/2 are negative frequencies).
-
-Pipeline per output sample (the same structure goes into the PL):
-  commutator -> M polyphase FIR branches -> M-point FFT across branches
-"""
+"""Floating-point analysis PFB. Channel k mixes down by k * fs / m."""
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 from scipy import signal
 
 
 def design_prototype(m: int, taps_per_branch: int = 16, cutoff: float = 1.0) -> np.ndarray:
-    """Low-pass prototype with M * taps_per_branch taps, cutoff at ~fs/(2M)."""
-    n = m * taps_per_branch
-    return signal.firwin(n, cutoff / m, window=("kaiser", 8.0))
+    """Design a unity-DC-gain FIR with cutoff in units of half a bin spacing."""
+    return signal.firwin(m * taps_per_branch, cutoff / m, window=("kaiser", 8.0))
 
 
-def channelize(x: np.ndarray, m: int, h: np.ndarray | None = None) -> np.ndarray:
-    """Split complex x into m channels. Returns array of shape (m, len(x)//m)."""
-    if h is None:
-        h = design_prototype(m)
-    taps_per_branch = len(h) // m
-    h = h[: m * taps_per_branch]
+class Channelizer:
+    """Stateful reference. Use one instance per receiver and per continuous run."""
 
-    n_out = len(x) // m
-    x = x[: n_out * m]
+    def __init__(self, m: int, h: np.ndarray | None = None, *, oversampling: int = 1):
+        if m < 1 or oversampling not in (1, 2) or m % oversampling:
+            raise ValueError("use a positive bin count divisible by the oversampling factor (1 or 2)")
+        self.m = m
+        self.hop = m // oversampling
+        if h is None:
+            h = design_prototype(m, cutoff=1.0 if oversampling == 1 else 1.25)
+        h = np.asarray(h)
+        if h.ndim != 1 or h.size < m:
+            raise ValueError("the prototype must be a vector containing at least one tap per bin")
+        # Keep the original API's truncation to complete sets of M taps.
+        h = h[: h.size // m * m]
+        self._weights = h[::-1].reshape(-1, m).copy()
+        self._overlap = h.size - self.hop
+        self._tail = np.zeros(self._overlap, dtype=complex)
+        self.frames_emitted = 0
 
-    # Polyphase decomposition: branch p holds h[p], h[p+M], h[p+2M], ...
-    hp = h.reshape(taps_per_branch, m).T  # (m, taps_per_branch)
+    def process(self, x: np.ndarray) -> np.ndarray:
+        """Return (bins, complete hops). Keep partial hops and FIR history for the next call."""
+        x = np.asarray(x)
+        if x.ndim != 1:
+            raise ValueError("expected a one-dimensional complex sample stream")
+        samples = np.concatenate((self._tail, x))
+        frames = (samples.size - self._overlap) // self.hop
+        self._tail = samples[frames * self.hop :].copy()
+        if frames == 0:
+            return np.empty((self.m, 0), dtype=complex)
 
-    # Commutator: input samples enter branches in reverse order, so row p of
-    # xp is the input sequence x[n*M + (M-1-p)].
-    xp = x.reshape(n_out, m)[:, ::-1].T  # (m, n_out)
+        windows = sliding_window_view(samples, self._weights.size)[:: self.hop]
+        branches = np.einsum("ftp,tp->fp", windows.reshape(frames, -1, self.m), self._weights)
+        if self.hop != self.m:
+            # FFT index = absolute input index mod M. Every other half-hop window
+            # starts at phase M/2. Rotating it keeps odd-bin center tones at DC.
+            shifted = branches[self.frames_emitted % 2 :: 2]
+            shifted[:] = np.roll(shifted, self.hop, axis=1)
+        self.frames_emitted += frames
+        return np.fft.fft(branches, axis=1).T
 
-    # Filter each branch; this is the FIR half of the PFB.
-    y = np.stack([signal.lfilter(hp[p], 1.0, xp[p]) for p in range(m)])
 
-    # Undo the commutator's reversal, then the FFT across branches applies
-    # the per-channel phase rotation. With branches in this order a forward
-    # FFT puts a tone at +k*fs/M into output channel k.
-    y = y[::-1]
-    return np.fft.fft(y, axis=0)
+def channelize(
+    x: np.ndarray, m: int, h: np.ndarray | None = None, *, oversampling: int = 1
+) -> np.ndarray:
+    """Return (m, len(x)//hop) complex outputs, with zero history at the start."""
+    return Channelizer(m, h, oversampling=oversampling).process(x)
 
 
 def channel_index(freq_offset: float, fs: float, m: int) -> int:
