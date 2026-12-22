@@ -575,3 +575,71 @@ def reconstruct_adaptive(x: np.ndarray, fs: float, pilot_hz: float, phase_bw: fl
     gain = np.vdot(c, x) / np.vdot(c, c)
     info["coherence"] = float(abs(np.vdot(c, x)) / (np.linalg.norm(c) * np.linalg.norm(x)))
     return gain * c, info
+
+
+# ---------------------------------------------------------------- field sync probe (channel sounding)
+
+def field_sync_probe(x: np.ndarray, fs: float, pilot_hz: float, span_us: tuple[float, float] = (-20.0, 60.0)) -> dict:
+    """Matched-filter the received signal against the field sync's known 578 symbols (segment sync,
+    PN511, first PN63; same in every field). Doesn't depend on symbol timing, so it works when
+    demodulation doesn't. Returns per-field peak positions (samples, sub-sample), complex peaks,
+    peak-to-median contrast, a linear clock fit, and the channel impulse response around each
+    peak (normalised to the strongest tap), which is a direct look at the multipath."""
+    xc = channel_filter(x, fs, pilot_hz)
+    pad = 32
+    known = np.concatenate([np.zeros(pad), SYNC, PN511, PN63, np.zeros(pad)])
+    T = fs / RS
+    nt = int(len(known) * T) + 1
+    tmpl = modulate(known, fs, nt, 0.0, T, pilot_hz)
+    lead = pad * T                                       # template sample where the segment sync starts
+    r = signal.fftconvolve(xc, np.conj(tmpl[::-1]), mode="valid")       # r[i]: template starting at i
+    mag = np.abs(r)
+    P = FIELD * SEG * T
+    nfield = int(len(r) // P)
+    if nfield < 1:
+        return {"fields": 0}
+    fold = np.zeros(int(P) + 1)
+    for f in range(nfield):
+        a = int(round(f * P))
+        seg_ = mag[a:a + int(P)]
+        fold[:len(seg_)] = np.maximum(fold[:len(seg_)], seg_)
+    c0 = int(np.argmax(fold))
+    pos, peaks, cirs = [], [], []
+    lo, hi = int(span_us[0] * 1e-6 * fs), int(span_us[1] * 1e-6 * fs)
+    w = int(3 * T) + 2
+    for f in range(-1, nfield + 1):
+        e = c0 + f * P
+        a, b = int(e) - 4 * w, int(e) + 4 * w
+        if a < 0 or b >= len(r):
+            continue
+        i = a + int(np.argmax(mag[a:b]))
+        if 1 <= i < len(r) - 1:                         # parabolic sub-sample peak
+            y0, y1, y2 = mag[i - 1], mag[i], mag[i + 1]
+            den = y0 - 2 * y1 + y2
+            frac = 0.5 * (y0 - y2) / den if den else 0.0
+        else:
+            frac = 0.0
+        pos.append(i + frac + lead)
+        peaks.append(r[i])
+        if i + lo >= 0 and i + hi < len(r):
+            cirs.append(r[i + lo:i + hi] / r[i])
+    pos = np.array(pos)
+    med = float(np.median(mag))
+    contrast = float(np.median(np.abs(peaks)) / med) if med else 0.0
+    out = {"fields": len(pos), "positions": pos, "peaks": np.array(peaks), "contrast": contrast,
+           "cir": np.array(cirs), "cir_lag_us": np.arange(lo, hi) / fs * 1e6}
+    if len(pos) >= 3:
+        k = np.arange(len(pos))
+        fit = np.polyfit(k, pos, 1)
+        out["clock_ppm"] = float((fit[0] / P - 1) * 1e6)
+        out["timing_resid"] = pos - np.polyval(fit, k)
+    return out
+
+
+def cir_taps(cir: np.ndarray, lag_us: np.ndarray, fs: float, n: int = 6, floor_db: float = -25.0):
+    """Strongest local maxima of |cir| as (delay_us, level_db, phase_deg), main tap first."""
+    m = np.abs(cir)
+    pk = signal.find_peaks(m, distance=max(2, int(fs / RS)))[0]
+    pk = pk[np.argsort(-m[pk])][:n]
+    return [(float(lag_us[i]), float(20 * np.log10(m[i] + 1e-12)), float(np.degrees(np.angle(cir[i]))))
+            for i in pk if 20 * np.log10(m[i] + 1e-12) > floor_db]
