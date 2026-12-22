@@ -3,6 +3,8 @@ __pycache__/
 *.py[cod]
 .venv/
 .pytest_cache/
+/build/
+/host/pluto_channelizer/_stream*.so
 
 # IQ captures (large)
 captures/

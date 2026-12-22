@@ -46,7 +46,7 @@ The board is shared, so every capture tool records the radio settings before it 
 
 ## 3. How fast can the Pluto+ stream?
 
-*Oviyan Gandhi. Code and full results: branch [`oviyan/iq-streaming-and-capture`](../../tree/oviyan/iq-streaming-and-capture), [`docs/tuning.md`](../../blob/oviyan/iq-streaming-and-capture/docs/tuning.md).*
+*Oviyan Gandhi. Code and full results: [`docs/tuning.md`](docs/tuning.md) (merged in PR #12).*
 
 ### 3.1 Build the measuring tools first
 
@@ -94,7 +94,7 @@ These figures come from synthetic data; packing has not yet run inside the live 
 
 ## 4. Can an FPGA split the band into channels?
 
-*Jaymil Parikh. Code and full results: branch [`jaymil/pfb-channelizer`](../../tree/jaymil/pfb-channelizer), PR #1, [`docs/u55c-lab.md`](../../blob/jaymil/pfb-channelizer/docs/u55c-lab.md).*
+*Jaymil Parikh. Code and full results: [`docs/u55c-lab.md`](docs/u55c-lab.md) (merged in PR #1).*
 
 ### 4.1 The design
 
@@ -201,13 +201,59 @@ scripts/                 Capture, benchmarking and analysis tools
 docs/                    Interfaces, tuning results, channelizer and radar notes
 ```
 
-Each stream's work lives on its branch or PR until merged. Start from `docs/tuning.md` (link), `docs/u55c-lab.md` (channelizer) and `docs/bistatic-radar.md` (radar).
+The link and channelizer work is merged; the radar work is in PRs #2–#10 until they merge. Start from `docs/tuning.md` (link), `docs/u55c-lab.md` (channelizer) and `docs/bistatic-radar.md` (radar).
 
 ```sh
 uv sync            # Python environment
 uv run pytest      # tests for the models and tools
 uv run pluto-budget  # link-budget table
 ```
+
+### Try the link tools without a board
+
+From the repository root on macOS or Linux, use Python 3.11+, uv, CMake 3.18+
+and a C++17 compiler. Build again after changing C++ or switching interpreters.
+
+```sh
+uv sync --locked --extra plot --extra sdr
+cmake -S host/cpp -B build -DPython_EXECUTABLE="$PWD/.venv/bin/python" -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+source .venv/bin/activate
+python scripts/demo.py
+python -m pytest -q
+```
+
+The demo generates two FM stations for two receivers, sends them over local
+UDP, and checks the saved samples. One packet is intentionally missing.
+Expect 768 of 1,024 pairs on `rx1_ch005` and all 1,024 on the other three
+streams. Open the printed `stats.json` path or inspect the adjacent SigMF files.
+Each run gets a fresh directory under `captures/`.
+
+To record and verify synthetic data on localhost, compare two start delays
+with a fresh process per trial. This uses up to 100 MB of temporary IQ data
+at a time and requires no radio. Use a new output directory on each launch.
+
+```sh
+nice -n 10 pluto-bench captures/record-check --record --msps 12.5 \
+  --encodings ci12_packed_le --receivers 2 --blocks 480 --strategies poll \
+  --warmup-ms 0 50 --seconds 1 --repeat 2 --fresh-process
+```
+
+Open `captures/record-check/report.md` for the comparison and graphs
+(with the plot extra). See [recording benchmarks](docs/tuning.md#recording-benchmarks)
+for CPU placement, file retention and the timing definitions.
+
+Both `pluto-bench --record` and `pluto-receive --output DIR` default to
+synchronous recording. Add `--writer async` for buffered writes on a
+dedicated thread. Use `pluto-bench --record --writer both --repeat 2`
+with your usual output path and rate options for a paired comparison.
+See the [15-second comparison](docs/tuning.md#compare-synchronous-and-asynchronous-recording)
+for the hft02 script, memory limits and metrics.
+
+The demo needs no SDR driver. Tests for the C++ module skip before the build.
+Four additional tests require the [libiio emulator setup](docs/tuning.md#emulator).
+For the byte layout and example files see [interfaces](docs/interfaces.md).
+For benchmarks, results and hardware commands see [tuning](docs/tuning.md).
 
 ---
 
