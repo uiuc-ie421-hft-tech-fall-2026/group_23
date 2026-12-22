@@ -80,6 +80,10 @@ def main():
             s = slice(st, st + m)
     else:
         clean, info = atsc.reconstruct(x, fs, pil)
+    if not np.all(np.isfinite(clean)) or not np.any(clean[s]):
+        print(f"reconstruction is {'not finite' if not np.all(np.isfinite(clean)) else 'empty in the test window'}: "
+              f"nothing to cancel with (EVM {info['evm_db']:.1f} dB)")
+        return
     print(f"RX{a.rx + 1}: clock {info['clock_ppm']:+.3f} ppm, timing residual {info['timing_resid_rms']:.3f} samples, "
           f"symbol EVM {info['evm_db']:.1f} dB (lost lock reads about -18), coherence(clean, RX{a.rx + 1}) {info['coherence']:.4f}")
     # neighbouring channels in view aren't part of the reference, so measure in-channel only
