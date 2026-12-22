@@ -384,3 +384,79 @@ target, a residual 3–10 dB can also come from batched ECA.
 On a real capture, run `scripts/atsc_reference.py <run_dir> --rx 1
 --channel 23`. It needs the full channel in view: `--lo 527 --rate 8
 --bw 7`. The 2.4 MS/s first capture is too narrow.
+
+## C7: FM reference regeneration (one antenna)
+
+This is the FM counterpart of C6, in `host/pluto_channelizer/fm.py`.
+FM has a constant envelope, and its message (the MPX, ≤100 kHz) is narrower
+than the RF signal. So:
+
+1. Demodulate (instantaneous frequency).
+2. Low-pass to 100 kHz, using zero-phase filtering so no delay is added.
+3. Integrate back to phase and re-modulate at unit amplitude.
+4. Track the slow phase against the input.
+
+Multipath distorts the demodulated MPX, so the first copy is only about
+25 dB good. **Multipath subtraction** fixes that:
+
+1. Fit the channel x ≈ h ∗ c with ridge least squares. FM leaves part of
+   the band nearly empty, so plain LS is ill-conditioned.
+2. Model the direct path as the single best fractional-delay copy of c.
+3. Subtract everything else from x and regenerate.
+
+Four passes is the default. I also tried a blind CMA equalizer
+(`equalize=True`): it flattened the envelope but cancelled *worse*
+(22 dB), so it's off by default.
+
+Synthetic, 400 kS/s. Cancellation is ECA on the noise-free received signal
+with the regenerated reference:
+
+| SNR | multipath | 0 passes | 3–4 passes | 6 passes |
+|---|---|---|---|---|
+| 30 dB | none | 36.0 | 35.4 | — |
+| 40 dB | 0.3 @ 5 µs, 0.15 @ 20 µs | 25.0 | 39.2 | 43.9 |
+| 30 dB | same | — | 36.2 | — |
+| 20 dB | same | — | 29.1 | — |
+| 30 dB | 0.5 @ 2.5, 0.3 @ 12, 0.2 @ 60 µs | — | 37.7 | — |
+
+End to end from one antenna, using `caf_summary.py --regen fm` on a
+synthetic run with the multipath above plus a target 50 dB down at
+80 µs / −62 Hz: ECA removed 40.3 dB. The strongest detection was the
+target, at 79.4 µs / −62.0 Hz (2.5 µs range bins at 400 kS/s); the next
+was a static residual at −16 dB.
+
+On real data: `scripts/fm_reference.py <narrowed run>`, then
+`scripts/caf_summary.py <narrowed run> --regen fm --cpi 1`.
+
+## C8: ADS-B ground truth
+
+`host/pluto_channelizer/adsb.py` decodes 1090 MHz extended squitter
+(DF17/18): CRC-24, callsign, barometric altitude, velocity, and CPR
+position, both local (reference within 180 NM) and global (even/odd pair).
+It checks out against the textbook messages: KLM1023, 38,000 ft, the
+velocity example, and the even/odd pair at 52.2572° N, 3.9194° E.
+
+`scripts/adsb_decode.py <run> --rx-site LAT,LON,H --station WCIU-TV` lists
+the aircraft. For every position it also gives the bistatic excess range,
+delay and Doppler that aircraft would have in our radar, to set against
+CAF detections.
+
+**Sample rate matters.** On synthetic data at 10 dB SNR, the fraction of
+messages decoded was:
+
+| Rate | Decoded |
+|---|---|
+| 2 MS/s | 0% |
+| 2.4 MS/s | 1% |
+| 4 MS/s | 51% |
+| 6 MS/s | 97% |
+| 8 MS/s | 100% |
+
+The 0.5 µs pulses alternate at the Nyquist rate of a 2 MS/s capture, and
+the anti-alias filter erases them. Capture at 6 MS/s with
+`--bw 6 --rx 2`.
+
+The board has one LO, so ADS-B and the TV/FM radar capture alternate: a
+short 1090 capture right before and after each radar capture brackets the
+aircraft. That's good enough at about 75 m/s, given ~1 s position updates
+and a few seconds of gap.
