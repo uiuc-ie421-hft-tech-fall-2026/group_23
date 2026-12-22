@@ -184,3 +184,24 @@ decide whether FM capture is possible at all.
    projects use the same board (Oviyan saw them on it on 2026-12-21).
 10. **Overlap and deliverables.** What is Manavi working on, and what are
     the deadline and the expected demo?
+
+## Why FM is out of range, and the likely fix (checked 2026-12-22)
+
+Read-only checks over ssh:
+
+- `dmesg`: `Machine model: Analog Devices PlutoSDR Rev.C (Z7010/AD9363)`, then
+  `ad9361_probe : enter (ad9363a)`. The driver runs the chip as an AD9363,
+  and the AD9363's LO range is exactly the 325 MHz–3.8 GHz we see.
+- `fw_printenv`: `attr_name=compatible`, `attr_val=ad9361`, `mode=2r2t`,
+  `maxcpus=2`. `adi_loadvals` ends with
+  `fdt set /amba/spi@e0006000/ad9361-phy@0 compatible ad9361`. That's the
+  standard Pluto unlock to 70 MHz–6 GHz.
+- Uptime is 11 days. The setting is saved but wasn't in effect at the last
+  boot.
+
+So a **reboot** of the board will very likely unlock FM, with no new SD
+image needed. This is untested. The board is shared (the GPS group, the
+team) and gets its address by DHCP, so a reboot needs agreement first, and
+someone should check the board's IP afterwards. After a reboot, verify with
+`pluto-radar-capture --probe-only | grep -A1 frequency_available` (expect
+`[70000000 1 6000000000]`) and check dmesg for `(ad9361)`.

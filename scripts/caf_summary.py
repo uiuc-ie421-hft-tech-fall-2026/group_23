@@ -8,6 +8,10 @@ Prints:
    reflection.
 
     uv run python scripts/caf_summary.py captures/first/run123 [--cpi 0.5] [--offset 0]
+
+With --regen fm|atsc the reference is rebuilt from the surveillance channel (one antenna is
+enough; see fm.py / atsc.py) instead of read from rx0. FM input should be narrowed to one
+station first (pluto-narrow); ATSC needs the whole channel in view (--channel N).
 """
 
 import argparse
@@ -15,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from pluto_channelizer import bistatic
+from pluto_channelizer import atsc, bistatic, fm, sigmf_io
 
 
 def table(hits, n=12):
@@ -34,11 +38,30 @@ def main():
     ap.add_argument("--taps", type=int, default=32)
     ap.add_argument("--max-range-km", type=float, default=60.0)
     ap.add_argument("--max-doppler", type=float, default=400.0)
+    ap.add_argument("--regen", choices=["fm", "atsc"], help="rebuild the reference from the surveillance channel")
+    ap.add_argument("--surv-rx", type=int, default=1)
+    ap.add_argument("--channel", type=int, default=23, help="RF channel for --regen atsc")
     a = ap.parse_args()
 
-    ref, surv, fs, info = bistatic.load_pair(a.run / "rx0_ch000", a.run / "rx1_ch000")
-    s0, n = int(a.offset * fs), int(a.cpi * fs)
-    ref, surv = ref[s0:s0 + n], surv[s0:s0 + n]
+    if a.regen:
+        r = sigmf_io.read(a.run / f"rx{a.surv_rx}_ch000")
+        fs, info = r.sample_rate, {"frequency": r.frequency}
+        s0, n = int(a.offset * fs), int(a.cpi * fs)
+        surv = r.samples[s0:s0 + n].astype(np.complex128)
+        if a.regen == "fm":
+            ref, ri = fm.regenerate(surv, fs)
+            print(f"regenerated FM reference: echo/direct per pass {[round(p, 1) for p in ri['passes']]} dB")
+        else:
+            pil = atsc.find_pilot(surv, fs, atsc.pilot_frequency(a.channel) - r.frequency)
+            ref, ri = atsc.reconstruct(surv, fs, pil)
+            surv = atsc.channel_filter(surv, fs, pil)
+            print(f"reconstructed ATSC reference: EVM {ri['evm_db']:.1f} dB, clock {ri['clock_ppm']:+.2f} ppm")
+        # the rebuilt copy is aligned to the direct path; give ECA a few taps before it
+        a.taps = max(a.taps, 8)
+    else:
+        ref, surv, fs, info = bistatic.load_pair(a.run / "rx0_ch000", a.run / "rx1_ch000")
+        s0, n = int(a.offset * fs), int(a.cpi * fs)
+        ref, surv = ref[s0:s0 + n], surv[s0:s0 + n]
     print(f"{n / fs:.2f} s at {fs / 1e6:g} MS/s, centre {info['frequency'] / 1e6 if info['frequency'] else '?'} MHz")
 
     # 1. direct path between channels
@@ -53,7 +76,8 @@ def main():
     print("   (near 1 at lag ~0: both antennas see the same direct signal, channels coherent)")
 
     max_delay = int(a.max_range_km * 1e3 / bistatic.C * fs)
-    clean = bistatic.eca(ref, surv, a.taps)
+    pre = 4 if a.regen else 0
+    clean = bistatic.eca(np.roll(ref, -pre), surv, a.taps + pre)
     sup = 10 * np.log10(np.mean(np.abs(surv) ** 2) / np.mean(np.abs(clean) ** 2))
     c = bistatic.caf(ref, clean, fs, max_delay, a.max_doppler)
     print(f"\n2. after ECA ({a.taps} taps, removed {sup:.1f} dB): CAF detections, strongest first")

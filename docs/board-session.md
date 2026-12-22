@@ -205,3 +205,38 @@ Anticipated problems, with what's in place for each:
 | Dropped samples | overflow annotation | Choose `--offset` past it |
 | Shared board left retuned | — | Automatic restore at exit |
 | Long runs are slow to demodulate | ~1–2 min per 0.5 s on hft02 (estimated) | Process in 0.5 s blocks (to do) |
+
+## ADS-B ground truth (works on the current firmware)
+
+```sh
+uv run pluto-radar-capture --lo 1090 --rate 6 --bw 6 --gain 50 50 --rx 2 --ram --seconds 10 --out $C/adsb
+uv run python scripts/adsb_decode.py $(ls -d $C/adsb/run* | tail -1) --rx-site LAT,LON,H --station WCIU-TV --json $C/adsb/latest.json
+```
+
+- If nothing decodes, try `--rx 1`, or raise the gain. A 1090 antenna
+  isn't guaranteed; the antenna check saw *something* there.
+- `--rx-site` is where the antennas physically are. It isn't recorded
+  anywhere yet; ask in the lab.
+- Bracket each radar capture with ADS-B captures (one LO): ADS-B 10 s →
+  radar → ADS-B 10 s.
+
+## After the new SD image: FM
+
+1. **Confirm the range.**
+   `uv run pluto-radar-capture --probe-only | grep -A1 frequency_available`
+   should now start at 70 MHz or lower (it was 325 MHz).
+2. **Antennas.** FM needs roughly 75 cm elements. With regeneration
+   (C7), one FM antenna on RX2 is enough.
+3. **Gain.** Strong local FM stations can overload the AD9361.
+   `uv run python scripts/gain_sweep.py --lo 98 --rate 2.4 --rx 2` prints
+   rms, peak and noise floor per gain, recommends the highest gain before
+   clipping or intermodulation, and restores the board.
+4. **Capture**, 0.7 MHz off the station to keep the DC spur out of it:
+   `uv run pluto-radar-capture --lo <station-0.7> --rate 2.4 --gain <g> <g> --rx 2 --ram --seconds 30 --out $C/fm`.
+5. **Narrow:** `uv run pluto-narrow --station <MHz> $C/fm/run*/rx1_ch000.sigmf-meta`.
+6. **Reference and cancellation:**
+   `uv run python scripts/fm_reference.py <narrowed dir>`. Aim for 30+ dB
+   with 4 passes.
+7. **Detections:**
+   `uv run python scripts/caf_summary.py <narrowed dir> --regen fm --surv-rx 1 --cpi 1`.
+   Compare the moving hits with the ADS-B predictions.

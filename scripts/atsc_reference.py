@@ -30,6 +30,8 @@ def main():
     ap.add_argument("--offset", type=float, default=1.0, help="start, seconds into the capture")
     ap.add_argument("--seconds", type=float, default=0.5)
     ap.add_argument("--eca-ms", type=float, default=20.0, help="length of the cancellation test window")
+    ap.add_argument("--method", choices=["adaptive", "block"], default="adaptive",
+                    help="adaptive: field-sync trained, tracking FFE/DFE (C++); block: one static LS equalizer")
     a = ap.parse_args()
 
     have = {i: a.run / f"rx{i}_ch000" for i in (0, 1) if (a.run / f"rx{i}_ch000.sigmf-meta").exists()}
@@ -63,11 +65,38 @@ def main():
     pil = atsc.find_pilot(x, fs, expect)
     print(f"RF {a.channel}: pilot expected at {expect / 1e3:+.1f} kHz, found {pil / 1e3:+.3f} kHz "
           f"({pil - expect:+.1f} Hz off)")
-    clean, info = atsc.reconstruct(x, fs, pil)
-    print(f"RX{a.rx + 1}: clock {info['clock_ppm']:+.3f} ppm, timing residual {info['timing_resid_rms']:.3f} samples, "
-          f"symbol EVM {info['evm_db']:.1f} dB, coherence(clean, RX{a.rx + 1}) {info['coherence']:.4f}")
     m = int(a.eca_ms * 1e-3 * fs)
     s = slice(len(x) // 2, len(x) // 2 + m)
+    if a.method == "adaptive":
+        clean, info = atsc.reconstruct_adaptive(x, fs, pil)
+        print(f"symbol timing from {info['timing_from']}"
+              + (f"; field-sync line breaks {info['gap_after_s']:.3f} s into the window (dropped samples?), "
+                 "only the part before is used" if info.get("gap_after_s") else ""))
+        print(f"field syncs: {info['fields']} found, first at segment {info['field_sync_segment']} "
+              f"(contrast {info['field_sync_contrast']:.1f}; < 6 means not really found); taps from {info['taps_from']}")
+        print(f"decided {100 * info['decided_fraction']:.0f}% of segments ({100 * info['reverse_fraction']:.0f}% of those "
+              f"from the time-reversed pass); the rest are left out of the reference")
+        db = lambda m: 10 * np.log10(np.asarray(m) / 21.0)
+        print(f"field-sync LS fit EVM: {np.median(db(info['train_mse'])):.1f} dB in-sample, "
+              f"{np.median(db(info['cross_mse'])) if len(info['cross_mse']) else float('nan'):.1f} dB on the next field "
+              f"(close together = static channel; worse than ~-18 means too noisy to decide)")
+        fm = info["seg_mse_forward"][np.isfinite(info["seg_mse_forward"])]
+        if len(fm):
+            print(f"per-segment decision MSE, forward pass: 10/50/90% = {np.percentile(fm, 10):.3f} / "
+                  f"{np.percentile(fm, 50):.3f} / {np.percentile(fm, 90):.3f} (locked < 0.2, lost ~0.33)")
+        ok = np.flatnonzero(info["decided"])
+        if len(ok):                                       # test window: the middle of the decided symbols
+            st = int(info["t0"] + ok[len(ok) // 2] * info["T"])
+            st = min(st, len(x) - m)
+            s = slice(st, st + m)
+    else:
+        clean, info = atsc.reconstruct(x, fs, pil)
+    if not np.all(np.isfinite(clean)) or not np.any(clean[s]):
+        print(f"reconstruction is {'not finite' if not np.all(np.isfinite(clean)) else 'empty in the test window'}: "
+              f"nothing to cancel with (EVM {info['evm_db']:.1f} dB)")
+        return
+    print(f"RX{a.rx + 1}: clock {info['clock_ppm']:+.3f} ppm, timing residual {info['timing_resid_rms']:.3f} samples, "
+          f"symbol EVM {info['evm_db']:.1f} dB (lost lock reads about -18), coherence(clean, RX{a.rx + 1}) {info['coherence']:.4f}")
     # neighbouring channels in view aren't part of the reference, so measure in-channel only
     xc = atsc.channel_filter(x, fs, pil)
     print(f"direct-path cancellation of RX{a.rx + 1} (RF {a.channel} only) over {a.eca_ms:g} ms, two-sided 96 taps:")

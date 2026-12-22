@@ -381,6 +381,177 @@ interleaved Viterbi decoders), then RS(207,187), then re-encode. That's
 the next step if real captures land below 25 dB. Between it and a 40 dB
 target, a residual 3–10 dB can also come from batched ECA.
 
+**Checked on real data (2026-12-22, `scripts/tv_standard.py` on hft02):
+RF 23 is ATSC 1.0.** Scores are the mean of the sync-repeat ratios; noise
+alone gives about 1.
+
+| Capture | Channel | RX1 | RX2 | OFDM lags |
+|---|---|---|---|---|
+| first (527 MHz, 2.4 MS/s) | RF 23 | 9.1 | 8.6 | 0.6–1.2 (nothing) |
+| edge (530 MHz, 8 MS/s) | RF 23, lower 4 MHz | 7.9 | 4.8 | ~1 |
+| edge (530 MHz, 8 MS/s) | RF 24 | 4.1 | 4.7 | ~1 |
+
+RF 24's pilot was found at +309.404 kHz against 309.441 nominal, 46–48 dB
+above its surroundings, with the mirror image at noise level (9–11 dB). So
+the spectrum isn't inverted, and the combined station and board frequency
+error is about −37 Hz (−0.07 ppm). Neither capture had RF 23's own pilot
+in view.
+
+**First real reconstruction attempt (2026-12-22, run1797927170).** This was
+RX2 only, 3 s at 8 MS/s, gain 40, at 527 MHz.
+
+- The capture was good: one slow buffer at the very end, peak −16 dBFS,
+  pilot 6.7 Hz from nominal and 44–49 dB above its surroundings. The board
+  was restored afterwards, gain mode included.
+- Demodulation failed: timing residual 1.5 samples, EVM −16.7 dB,
+  coherence 0.04, cancellation 0.6 dB. `scripts/atsc_debug.py` shows why:
+  - The spectrum inside RF 23 swings by about 6 dB from one 0.5 MHz
+    segment to the next: strong multipath. RF 22 and RF 24 arrive about as
+    strong as RF 23 (power "outside" the channel edges is −5 to −6 dB).
+  - The channel changes within tens of milliseconds. The pilot phase
+    wanders 68° rms over 0.2 s (0.6° on synthetic data). Per-chunk sync
+    timing moves smoothly by about ±1 symbol, with a period of about
+    30 ms. The clock can't do that, since the pilot frequency is stable
+    to about 10 Hz. It looks like paths of similar strength fading
+    against each other, from something moving near the antenna (fans?).
+    This matches the 0.5–28 Hz lines in `coherence_check`.
+  - The sync stands only 5.4σ above noise (21σ synthetic). The soft
+    symbols form one Gaussian blob instead of 8 levels: an equalizer solved
+    once per 0.2 s can't follow the channel.
+- Neighbouring channels fold in when the real part is taken, which on
+  synthetic data costs 10 dB EVM. `demodulate` now filters to the
+  channel first.
+
+Next: an adaptive equalizer. A decision-directed LMS/DFE at the symbol
+rate, re-trained on every field sync (the 511-symbol PN every 24.2 ms),
+with per-segment timing and carrier tracking, which is what real ATSC
+receivers do. Also find out what's moving near the antennas.
+
 On a real capture, run `scripts/atsc_reference.py <run_dir> --rx 1
 --channel 23`. It needs the full channel in view: `--lo 527 --rate 8
 --bw 7`. The 2.4 MS/s first capture is too narrow.
+
+## C7: FM reference regeneration (one antenna)
+
+This is the FM counterpart of C6, in `host/pluto_channelizer/fm.py`.
+FM has a constant envelope, and its message (the MPX, ≤100 kHz) is narrower
+than the RF signal. So:
+
+1. Demodulate (instantaneous frequency).
+2. Low-pass to 100 kHz, using zero-phase filtering so no delay is added.
+3. Integrate back to phase and re-modulate at unit amplitude.
+4. Track the slow phase against the input.
+
+Multipath distorts the demodulated MPX, so the first copy is only about
+25 dB good. **Multipath subtraction** fixes that:
+
+1. Fit the channel x ≈ h ∗ c with ridge least squares. FM leaves part of
+   the band nearly empty, so plain LS is ill-conditioned.
+2. Model the direct path as the single best fractional-delay copy of c.
+3. Subtract everything else from x and regenerate.
+
+Four passes is the default. I also tried a blind CMA equalizer
+(`equalize=True`): it flattened the envelope but cancelled *worse*
+(22 dB), so it's off by default.
+
+Synthetic, 400 kS/s. Cancellation is ECA on the noise-free received signal
+with the regenerated reference:
+
+| SNR | multipath | 0 passes | 3–4 passes | 6 passes |
+|---|---|---|---|---|
+| 30 dB | none | 36.0 | 35.4 | — |
+| 40 dB | 0.3 @ 5 µs, 0.15 @ 20 µs | 25.0 | 39.2 | 43.9 |
+| 30 dB | same | — | 36.2 | — |
+| 20 dB | same | — | 29.1 | — |
+| 30 dB | 0.5 @ 2.5, 0.3 @ 12, 0.2 @ 60 µs | — | 37.7 | — |
+
+End to end from one antenna, using `caf_summary.py --regen fm` on a
+synthetic run with the multipath above plus a target 50 dB down at
+80 µs / −62 Hz: ECA removed 40.3 dB. The strongest detection was the
+target, at 79.4 µs / −62.0 Hz (2.5 µs range bins at 400 kS/s); the next
+was a static residual at −16 dB.
+
+On real data: `scripts/fm_reference.py <narrowed run>`, then
+`scripts/caf_summary.py <narrowed run> --regen fm --cpi 1`.
+
+## C8: ADS-B ground truth
+
+`host/pluto_channelizer/adsb.py` decodes 1090 MHz extended squitter
+(DF17/18): CRC-24, callsign, barometric altitude, velocity, and CPR
+position, both local (reference within 180 NM) and global (even/odd pair).
+It checks out against the textbook messages: KLM1023, 38,000 ft, the
+velocity example, and the even/odd pair at 52.2572° N, 3.9194° E.
+
+`scripts/adsb_decode.py <run> --rx-site LAT,LON,H --station WCIU-TV` lists
+the aircraft. For every position it also gives the bistatic excess range,
+delay and Doppler that aircraft would have in our radar, to set against
+CAF detections.
+
+**Sample rate matters.** On synthetic data at 10 dB SNR, the fraction of
+messages decoded was:
+
+| Rate | Decoded |
+|---|---|
+| 2 MS/s | 0% |
+| 2.4 MS/s | 1% |
+| 4 MS/s | 51% |
+| 6 MS/s | 97% |
+| 8 MS/s | 100% |
+
+The 0.5 µs pulses alternate at the Nyquist rate of a 2 MS/s capture, and
+the anti-alias filter erases them. Capture at 6 MS/s with
+`--bw 6 --rx 2`.
+
+The board has one LO, so ADS-B and the TV/FM radar capture alternate: a
+short 1090 capture right before and after each radar capture brackets the
+aircraft. That's good enough at about 75 m/s, given ~1 s position updates
+and a few seconds of gap.
+
+## C9. Tracking equalizer and what the real RF 23 channel looks like (2026-12-22)
+
+**Built** (`atsc.demodulate_adaptive` / `reconstruct_adaptive`, C++ kernel `native/vsb_eq.cpp`,
+compiled with g++ on first use):
+- Symbol timing comes from the field-sync peaks (`field_timing`), using the longest gap-free run.
+- At each field sync: a least-squares FFE+DFE fit on the 704 known symbols (PN511/PN63, checked
+  against the A/53 sequence). Then per-symbol LMS up to the next field sync. Unreliable
+  decisions are fed back soft and don't update the taps.
+- A second, time-reversed pass also runs; each segment keeps the better direction.
+- Segments whose decision MSE says the equalizer lost lock are left out of the reference.
+- `scripts/atsc_reference.py` uses it by default (`--method block` for the old one).
+
+**Synthetic results:**
+- Static echoes, 25 dB SNR: SER 0, ECA cancellation 46 dB.
+- 3 echoes fading at 1–3 Hz: SER 0, 31 dB.
+- 0.6 echo fading at 25 Hz: SER 0.2%. Its cancellation is 17 dB, limited by 5 ms ECA batches.
+- With true symbols fed back, it follows 25 Hz fading perfectly, so the remaining failures are
+  decision-error propagation.
+
+**Real capture** (`run1797927170`, RX2, 8 MS/s): `scripts/atsc_probe.py` matched-filters the
+field syncs, so it needs no symbol timing. Findings:
+- Field syncs are clean. Peak/median is 9.4, the clock is +0.47 ppm, and field timing is smooth
+  to about 1 sample.
+- The channel is nearly static but severe: echoes at +0.62 / +2.38 / +2.75 / +4.12 µs, at
+  −4.5 / −2 / −5 / −3 dB, with phases steady to about ±5° from field to field. The earlier
+  "timing wander" was segment-sync folding hopping between these near-equal paths.
+- **The samples break at about 1.01 s into this capture** (field syncs stop lining up). The old
+  runs started at `--offset 1.0`, right on top of it. Check `atsc_probe` before using a window.
+- `atsc_probe --fit` gives the best any linear FFE+DFE can do on the known field-sync symbols
+  (pooled LS, DFE fed the truth, holdout on alternate fields):
+
+  | FFE (T/2) / DFE taps | 32/0 | 64/64 | 128/128 | 256/256 |
+  |---|---|---|---|---|
+  | holdout EVM | −0.9 dB | −5.4 dB | −6.3 dB | −8.3 dB |
+
+  Synthetic with the same echoes gives −22 dB at 25 dB SNR and −12 dB at 10 dB SNR. Decisions
+  need about −20 dB.
+
+**So on this capture, the limit is the signal, not the equalizer.** Its per-symbol quality is
+below 10 dB SNR equivalent, plus a long diffuse tail; bigger equalizers keep helping slowly.
+Decision-directed reconstruction (with any equalizer) can't work until reception improves by
+about 12 dB or more. Options, cheapest first:
+- Gain sweep (`scripts/gain_sweep.py`).
+- An outdoor or directional UHF antenna pointed at the RF 23 transmitter, or an LNA.
+- Another ATSC 1.0 station with a cleaner path.
+- Trellis + RS decoding (worth several dB, but a big job).
+
+Until then, the other antenna stays the reference for ATSC.
