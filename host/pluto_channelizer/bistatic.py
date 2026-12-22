@@ -140,10 +140,22 @@ def detections(c: CAF, **kw) -> list[dict]:
     """CFAR hits, each reduced to its local maximum, strongest first."""
     mask = cfar(c.power, **kw)
     labels, n = ndimage.label(mask)
+    db = c.db()
+    dt = c.delays_s[1] - c.delays_s[0] if len(c.delays_s) > 1 else 0.0
+    df = c.doppler_hz[1] - c.doppler_hz[0]
+
+    def interp(a, b, m):      # parabolic peak offset on log power, in cells (-0.5..0.5)
+        den = a - 2 * m + b
+        return float(np.clip(0.5 * (a - b) / den, -0.5, 0.5)) if den < 0 else 0.0
+
     hits = []
     for i in range(1, n + 1):
         cells = np.argwhere(labels == i)
         k, j = max(cells, key=lambda ij: c.power[tuple(ij)])
-        hits.append({"delay_us": c.delays_s[k] * 1e6, "bistatic_range_km": c.bistatic_range_m[k] / 1e3,
-                     "doppler_hz": float(c.doppler_hz[j]), "power_db": float(c.db()[k, j])})
+        dk = interp(db[k - 1, j], db[k + 1, j], db[k, j]) if 0 < k < db.shape[0] - 1 else 0.0
+        dj = interp(db[k, j - 1], db[k, j + 1], db[k, j]) if 0 < j < db.shape[1] - 1 else 0.0
+        tau = c.delays_s[k] + dk * dt
+        hits.append({"delay_us": tau * 1e6, "bistatic_range_km": C * tau / 1e3,
+                     "doppler_hz": float(c.doppler_hz[j] + dj * df), "power_db": float(db[k, j]),
+                     "cell": (int(k), int(j))})
     return sorted(hits, key=lambda h: -h["power_db"])

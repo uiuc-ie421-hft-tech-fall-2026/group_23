@@ -73,7 +73,7 @@ Nearly all of it runs in simulation against `pfb.py`.
 Goal: detect aircraft using FM broadcast as the illuminator. Starts in MATLAB
 on synthetic data.
 
-- [ ] C3d. Track detections across CPIs (simple alpha-beta / nearest-neighbour in range-Doppler) and plot tracks; check against ADS-B once C7 has data
+- [ ] C3e. Turn bistatic range (+ AoA from the 2-element surveillance array, or a second station) into positions with `bistaticposest`; compare to ADS-B once C7 has data
 - [ ] C2b. Pick the receiver site with `pluto-geometry` (far from the towers, view of the approach, roof access); look up ERPs in FCC LMS for the rest of the stations
 - [ ] C5. **board** Two-channel (ref + surveillance) capture of one station at ~1–2.5 MSPS with stock firmware (needs a board with working RX1 + RX2, FM antennas left connected, and A6a)
 - [ ] C6. **board** Cross-ambiguity function on real captures
@@ -89,6 +89,7 @@ on synthetic data.
 - [x] B3. Pick fs and M (power of 2) so the bins line up with the 200 kHz FM grid; publish as I2
 - [x] B4. Fixed-point Python model of the PFB matching the planned HDL bit widths
 - [x] B6. HDL PFB + channel select, simulated bit-exact against the fixed-point model; DSP48/BRAM count vs 220/140
+- [x] C3d. Kalman tracker in (range, range rate) + end-to-end geometry → IQ → ECA/CAF/CFAR → tracks simulation (`pluto-sim`)
 - [x] C3c. ECA stress test at 60–100 dB direct/echo with clutter and 12-bit quantization: cancellation ~51 dB, works to ~80 dB at the ADC; batched ECA erases slow targets in the tap window, so solve over the whole CPI (`eca_stress.py`)
 - [x] C2. Chicago geometry model + link budget for any receiver site (`pluto-geometry`), checked against `bistaticFreeSpacePath`
 - [x] C4. Public FM passive-radar datasets: none usable (the passiveRadar recording link is dead); record our own (C5). See `docs/bistatic-radar.md`
