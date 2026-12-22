@@ -1,0 +1,160 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="624" viewBox="0 0 1200 624">
+<title>CPU channelizer output power by frequency offset</title>
+<rect width="1200" height="624" fill="#f8fbfc"/>
+<g font-family="DejaVu Sans, sans-serif" fill="#102e47">
+<text x="58" y="47" font-size="15" fill="#08776f" font-weight="bold" letter-spacing="2">PLUTO   /   128-CHANNEL PFB   /   CPU REFERENCE</text>
+<text x="56" y="92" font-size="33" font-weight="bold">Mean channel power</text>
+<text x="58" y="125" font-size="17">LO 1574.919998 MHz    •    Input 2 MS/s    •    15,625.000 Hz spacing    •    32,737 settled frames</text>
+<rect x="90" y="158" width="1024" height="310" fill="#ffffff"/>
+<path d="M90 468.0h1024" fill="none" stroke="#d6e1e7"/>
+<text x="76" y="473.0" font-size="15" text-anchor="end">-11</text>
+<path d="M90 406.0h1024" fill="none" stroke="#d6e1e7"/>
+<text x="76" y="411.0" font-size="15" text-anchor="end">-7</text>
+<path d="M90 344.0h1024" fill="none" stroke="#d6e1e7"/>
+<text x="76" y="349.0" font-size="15" text-anchor="end">-3</text>
+<path d="M90 282.0h1024" fill="none" stroke="#d6e1e7"/>
+<text x="76" y="287.0" font-size="15" text-anchor="end">1</text>
+<path d="M90 220.0h1024" fill="none" stroke="#d6e1e7"/>
+<text x="76" y="225.0" font-size="15" text-anchor="end">5</text>
+<path d="M90 158.0h1024" fill="none" stroke="#d6e1e7"/>
+<text x="76" y="163.0" font-size="15" text-anchor="end">9</text>
+<text x="94" y="496" text-anchor="middle" font-size="14">-1000</text>
+<text x="222" y="496" text-anchor="middle" font-size="14">-750</text>
+<text x="350" y="496" text-anchor="middle" font-size="14">-500</text>
+<text x="478" y="496" text-anchor="middle" font-size="14">-250</text>
+<text x="606" y="496" text-anchor="middle" font-size="14">0</text>
+<text x="734" y="496" text-anchor="middle" font-size="14">250</text>
+<text x="862" y="496" text-anchor="middle" font-size="14">500</text>
+<text x="990" y="496" text-anchor="middle" font-size="14">750</text>
+<rect x="91" y="432.84109160330445" width="6" height="35.15890839669555" fill="#08776f"><title>Bin 64, -1000 kHz, 0.133916 counts squared</title></rect>
+<rect x="99" y="421.20825981128496" width="6" height="46.79174018871504" fill="#08776f"><title>Bin 65, -984.375 kHz, 0.159178 counts squared</title></rect>
+<rect x="107" y="398.7191582083493" width="6" height="69.28084179165069" fill="#08776f"><title>Bin 66, -968.75 kHz, 0.222317 counts squared</title></rect>
+<rect x="115" y="375.70824283369217" width="6" height="92.29175716630783" fill="#08776f"><title>Bin 67, -953.125 kHz, 0.312918 counts squared</title></rect>
+<rect x="123" y="361.7949650976344" width="6" height="106.20503490236558" fill="#08776f"><title>Bin 68, -937.5 kHz, 0.384763 counts squared</title></rect>
+<rect x="131" y="350.3382310620932" width="6" height="117.6617689379068" fill="#08776f"><title>Bin 69, -921.875 kHz, 0.456151 counts squared</title></rect>
+<rect x="139" y="346.6713824102544" width="6" height="121.32861758974559" fill="#08776f"><title>Bin 70, -906.25 kHz, 0.481687 counts squared</title></rect>
+<rect x="147" y="343.4580228435711" width="6" height="124.54197715642891" fill="#08776f"><title>Bin 71, -890.625 kHz, 0.505239 counts squared</title></rect>
+<rect x="155" y="342.30798985325066" width="6" height="125.69201014674934" fill="#08776f"><title>Bin 72, -875 kHz, 0.513944 counts squared</title></rect>
+<rect x="163" y="340.7146223730957" width="6" height="127.28537762690428" fill="#08776f"><title>Bin 73, -859.375 kHz, 0.526255 counts squared</title></rect>
+<rect x="171" y="341.4374396952285" width="6" height="126.56256030477152" fill="#08776f"><title>Bin 74, -843.75 kHz, 0.520634 counts squared</title></rect>
+<rect x="179" y="340.64823035310445" width="6" height="127.35176964689555" fill="#08776f"><title>Bin 75, -828.125 kHz, 0.526774 counts squared</title></rect>
+<rect x="187" y="339.7987491334651" width="6" height="128.2012508665349" fill="#08776f"><title>Bin 76, -812.5 kHz, 0.533464 counts squared</title></rect>
+<rect x="195" y="338.5764614500381" width="6" height="129.4235385499619" fill="#08776f"><title>Bin 77, -796.875 kHz, 0.543239 counts squared</title></rect>
+<rect x="203" y="339.1046684342548" width="6" height="128.8953315657452" fill="#08776f"><title>Bin 78, -781.25 kHz, 0.538993 counts squared</title></rect>
+<rect x="211" y="338.87995900965666" width="6" height="129.12004099034334" fill="#08776f"><title>Bin 79, -765.625 kHz, 0.540795 counts squared</title></rect>
+<rect x="219" y="338.0974518996654" width="6" height="129.90254810033463" fill="#08776f"><title>Bin 80, -750 kHz, 0.547118 counts squared</title></rect>
+<rect x="227" y="336.938639595337" width="6" height="131.061360404663" fill="#08776f"><title>Bin 81, -734.375 kHz, 0.556618 counts squared</title></rect>
+<rect x="235" y="335.0732961885567" width="6" height="132.9267038114433" fill="#08776f"><title>Bin 82, -718.75 kHz, 0.572258 counts squared</title></rect>
+<rect x="243" y="336.2367204124599" width="6" height="131.76327958754013" fill="#08776f"><title>Bin 83, -703.125 kHz, 0.562452 counts squared</title></rect>
+<rect x="251" y="334.2625342272398" width="6" height="133.73746577276017" fill="#08776f"><title>Bin 84, -687.5 kHz, 0.579192 counts squared</title></rect>
+<rect x="259" y="334.3158085419114" width="6" height="133.6841914580886" fill="#08776f"><title>Bin 85, -671.875 kHz, 0.578734 counts squared</title></rect>
+<rect x="267" y="334.2234931752586" width="6" height="133.77650682474138" fill="#08776f"><title>Bin 86, -656.25 kHz, 0.579528 counts squared</title></rect>
+<rect x="275" y="334.4260425796747" width="6" height="133.5739574203253" fill="#08776f"><title>Bin 87, -640.625 kHz, 0.577787 counts squared</title></rect>
+<rect x="283" y="333.92610581063406" width="6" height="134.07389418936594" fill="#08776f"><title>Bin 88, -625 kHz, 0.582094 counts squared</title></rect>
+<rect x="291" y="332.65239618847505" width="6" height="135.34760381152495" fill="#08776f"><title>Bin 89, -609.375 kHz, 0.593213 counts squared</title></rect>
+<rect x="299" y="333.5000225735183" width="6" height="134.49997742648168" fill="#08776f"><title>Bin 90, -593.75 kHz, 0.58579 counts squared</title></rect>
+<rect x="307" y="331.51471735716086" width="6" height="136.48528264283914" fill="#08776f"><title>Bin 91, -578.125 kHz, 0.603323 counts squared</title></rect>
+<rect x="315" y="332.12412975629485" width="6" height="135.87587024370515" fill="#08776f"><title>Bin 92, -562.5 kHz, 0.597886 counts squared</title></rect>
+<rect x="323" y="331.0121820893369" width="6" height="136.98781791066313" fill="#08776f"><title>Bin 93, -546.875 kHz, 0.607844 counts squared</title></rect>
+<rect x="331" y="330.5805619901074" width="6" height="137.4194380098926" fill="#08776f"><title>Bin 94, -531.25 kHz, 0.611754 counts squared</title></rect>
+<rect x="339" y="331.6580147796059" width="6" height="136.34198522039412" fill="#08776f"><title>Bin 95, -515.625 kHz, 0.602041 counts squared</title></rect>
+<rect x="347" y="330.29211384353096" width="6" height="137.70788615646904" fill="#08776f"><title>Bin 96, -500 kHz, 0.614381 counts squared</title></rect>
+<rect x="355" y="329.4770840976749" width="6" height="138.5229159023251" fill="#08776f"><title>Bin 97, -484.375 kHz, 0.621865 counts squared</title></rect>
+<rect x="363" y="330.26868981263" width="6" height="137.73131018737" fill="#08776f"><title>Bin 98, -468.75 kHz, 0.614595 counts squared</title></rect>
+<rect x="371" y="330.275381561201" width="6" height="137.72461843879898" fill="#08776f"><title>Bin 99, -453.125 kHz, 0.614534 counts squared</title></rect>
+<rect x="379" y="329.3713561565212" width="6" height="138.6286438434788" fill="#08776f"><title>Bin 100, -437.5 kHz, 0.622843 counts squared</title></rect>
+<rect x="387" y="329.5498685045933" width="6" height="138.4501314954067" fill="#08776f"><title>Bin 101, -421.875 kHz, 0.621193 counts squared</title></rect>
+<rect x="395" y="329.0288827122044" width="6" height="138.9711172877956" fill="#08776f"><title>Bin 102, -406.25 kHz, 0.626019 counts squared</title></rect>
+<rect x="403" y="328.87140379520514" width="6" height="139.12859620479486" fill="#08776f"><title>Bin 103, -390.625 kHz, 0.627486 counts squared</title></rect>
+<rect x="411" y="327.9406529565664" width="6" height="140.0593470434336" fill="#08776f"><title>Bin 104, -375 kHz, 0.636222 counts squared</title></rect>
+<rect x="419" y="327.4800594138053" width="6" height="140.5199405861947" fill="#08776f"><title>Bin 105, -359.375 kHz, 0.64059 counts squared</title></rect>
+<rect x="427" y="326.93656958850863" width="6" height="141.06343041149137" fill="#08776f"><title>Bin 106, -343.75 kHz, 0.645783 counts squared</title></rect>
+<rect x="435" y="328.01179405860455" width="6" height="139.98820594139545" fill="#08776f"><title>Bin 107, -328.125 kHz, 0.63555 counts squared</title></rect>
+<rect x="443" y="326.4827723629668" width="6" height="141.51722763703322" fill="#08776f"><title>Bin 108, -312.5 kHz, 0.650151 counts squared</title></rect>
+<rect x="451" y="326.66646136861226" width="6" height="141.33353863138774" fill="#08776f"><title>Bin 109, -296.875 kHz, 0.64838 counts squared</title></rect>
+<rect x="459" y="326.0665806344071" width="6" height="141.9334193655929" fill="#08776f"><title>Bin 110, -281.25 kHz, 0.654183 counts squared</title></rect>
+<rect x="467" y="324.97843207065324" width="6" height="143.02156792934676" fill="#08776f"><title>Bin 111, -265.625 kHz, 0.664844 counts squared</title></rect>
+<rect x="475" y="325.3910416415939" width="6" height="142.60895835840608" fill="#08776f"><title>Bin 112, -250 kHz, 0.660781 counts squared</title></rect>
+<rect x="483" y="324.3810795517726" width="6" height="143.6189204482274" fill="#08776f"><title>Bin 113, -234.375 kHz, 0.67077 counts squared</title></rect>
+<rect x="491" y="324.13322967427206" width="6" height="143.86677032572794" fill="#08776f"><title>Bin 114, -218.75 kHz, 0.673244 counts squared</title></rect>
+<rect x="499" y="323.6705773741054" width="6" height="144.3294226258946" fill="#08776f"><title>Bin 115, -203.125 kHz, 0.677887 counts squared</title></rect>
+<rect x="507" y="322.1410876546507" width="6" height="145.85891234534932" fill="#08776f"><title>Bin 116, -187.5 kHz, 0.693466 counts squared</title></rect>
+<rect x="515" y="322.50083468527293" width="6" height="145.49916531472707" fill="#08776f"><title>Bin 117, -171.875 kHz, 0.68977 counts squared</title></rect>
+<rect x="523" y="321.23395025849317" width="6" height="146.76604974150683" fill="#08776f"><title>Bin 118, -156.25 kHz, 0.702874 counts squared</title></rect>
+<rect x="531" y="320.9129125411167" width="6" height="147.08708745888327" fill="#08776f"><title>Bin 119, -140.625 kHz, 0.706235 counts squared</title></rect>
+<rect x="539" y="320.62238276473687" width="6" height="147.37761723526313" fill="#08776f"><title>Bin 120, -125 kHz, 0.709289 counts squared</title></rect>
+<rect x="547" y="318.1770669095786" width="6" height="149.82293309042137" fill="#08776f"><title>Bin 121, -109.375 kHz, 0.735529 counts squared</title></rect>
+<rect x="555" y="316.9333948380364" width="6" height="151.0666051619636" fill="#08776f"><title>Bin 122, -93.75 kHz, 0.749244 counts squared</title></rect>
+<rect x="563" y="313.46998838976856" width="6" height="154.53001161023144" fill="#08776f"><title>Bin 123, -78.125 kHz, 0.788802 counts squared</title></rect>
+<rect x="571" y="310.7194227517597" width="6" height="157.28057724824032" fill="#08776f"><title>Bin 124, -62.5 kHz, 0.8217 counts squared</title></rect>
+<rect x="579" y="305.4762086963027" width="6" height="162.5237913036973" fill="#08776f"><title>Bin 125, -46.875 kHz, 0.888261 counts squared</title></rect>
+<rect x="587" y="296.9511669035543" width="6" height="171.04883309644572" fill="#08776f"><title>Bin 126, -31.25 kHz, 1.00819 counts squared</title></rect>
+<rect x="595" y="273.012785547154" width="6" height="194.987214452846" fill="#08776f"><title>Bin 127, -15.625 kHz, 1.43874 counts squared</title></rect>
+<rect x="603" y="174.7922779760247" width="6" height="293.2077220239753" fill="#e57c2f"><title>Bin 0, +0 kHz, 6.1896 counts squared</title></rect>
+<rect x="611" y="272.7531711605109" width="6" height="195.24682883948913" fill="#08776f"><title>Bin 1, +15.625 kHz, 1.4443 counts squared</title></rect>
+<rect x="619" y="296.7861650137262" width="6" height="171.2138349862738" fill="#08776f"><title>Bin 2, +31.25 kHz, 1.01066 counts squared</title></rect>
+<rect x="627" y="305.16211310195854" width="6" height="162.83788689804146" fill="#08776f"><title>Bin 3, +46.875 kHz, 0.892415 counts squared</title></rect>
+<rect x="635" y="272.53995336491226" width="6" height="195.46004663508774" fill="#08776f"><title>Bin 4, +62.5 kHz, 1.44888 counts squared</title></rect>
+<rect x="643" y="311.8092516265414" width="6" height="156.19074837345858" fill="#08776f"><title>Bin 5, +78.125 kHz, 0.808504 counts squared</title></rect>
+<rect x="651" y="316.22359559309854" width="6" height="151.77640440690146" fill="#08776f"><title>Bin 6, +93.75 kHz, 0.757186 counts squared</title></rect>
+<rect x="659" y="318.46282544420075" width="6" height="149.53717455579925" fill="#08776f"><title>Bin 7, +109.375 kHz, 0.732413 counts squared</title></rect>
+<rect x="667" y="319.26207661350384" width="6" height="148.73792338649616" fill="#08776f"><title>Bin 8, +125 kHz, 0.723768 counts squared</title></rect>
+<rect x="675" y="320.744252580221" width="6" height="147.25574741977903" fill="#08776f"><title>Bin 9, +140.625 kHz, 0.708006 counts squared</title></rect>
+<rect x="683" y="322.1410876546507" width="6" height="145.85891234534932" fill="#08776f"><title>Bin 10, +156.25 kHz, 0.693466 counts squared</title></rect>
+<rect x="691" y="322.3251806621167" width="6" height="145.67481933788332" fill="#08776f"><title>Bin 11, +171.875 kHz, 0.691572 counts squared</title></rect>
+<rect x="699" y="322.5515320388627" width="6" height="145.44846796113728" fill="#08776f"><title>Bin 12, +187.5 kHz, 0.689251 counts squared</title></rect>
+<rect x="707" y="324.0264157534439" width="6" height="143.97358424655607" fill="#08776f"><title>Bin 13, +203.125 kHz, 0.674313 counts squared</title></rect>
+<rect x="715" y="324.885710782309" width="6" height="143.114289217691" fill="#08776f"><title>Bin 14, +218.75 kHz, 0.66576 counts squared</title></rect>
+<rect x="723" y="324.70065047415386" width="6" height="143.29934952584614" fill="#08776f"><title>Bin 15, +234.375 kHz, 0.667593 counts squared</title></rect>
+<rect x="731" y="324.34736732945385" width="6" height="143.65263267054615" fill="#08776f"><title>Bin 16, +250 kHz, 0.671106 counts squared</title></rect>
+<rect x="739" y="325.7842817246853" width="6" height="142.2157182753147" fill="#08776f"><title>Bin 17, +265.625 kHz, 0.656933 counts squared</title></rect>
+<rect x="747" y="325.89392400242417" width="6" height="142.10607599757583" fill="#08776f"><title>Bin 18, +281.25 kHz, 0.655863 counts squared</title></rect>
+<rect x="755" y="326.1735357445112" width="6" height="141.82646425548882" fill="#08776f"><title>Bin 19, +296.875 kHz, 0.653145 counts squared</title></rect>
+<rect x="763" y="325.9535189670232" width="6" height="142.04648103297683" fill="#08776f"><title>Bin 20, +312.5 kHz, 0.655283 counts squared</title></rect>
+<rect x="771" y="326.9843484567896" width="6" height="141.01565154321042" fill="#08776f"><title>Bin 21, +328.125 kHz, 0.645325 counts squared</title></rect>
+<rect x="779" y="327.6439657218712" width="6" height="140.3560342781288" fill="#08776f"><title>Bin 22, +343.75 kHz, 0.639032 counts squared</title></rect>
+<rect x="787" y="327.6697127654802" width="6" height="140.3302872345198" fill="#08776f"><title>Bin 23, +359.375 kHz, 0.638788 counts squared</title></rect>
+<rect x="795" y="328.42720384865385" width="6" height="139.57279615134615" fill="#08776f"><title>Bin 24, +375 kHz, 0.63164 counts squared</title></rect>
+<rect x="803" y="328.43045935075554" width="6" height="139.56954064924446" fill="#08776f"><title>Bin 25, +390.625 kHz, 0.631609 counts squared</title></rect>
+<rect x="811" y="327.7502358075647" width="6" height="140.2497641924353" fill="#08776f"><title>Bin 26, +406.25 kHz, 0.638024 counts squared</title></rect>
+<rect x="819" y="329.1999016396471" width="6" height="138.80009836035288" fill="#08776f"><title>Bin 27, +421.875 kHz, 0.624431 counts squared</title></rect>
+<rect x="827" y="329.52670129214874" width="6" height="138.47329870785126" fill="#08776f"><title>Bin 28, +437.5 kHz, 0.621407 counts squared</title></rect>
+<rect x="835" y="329.725536600487" width="6" height="138.27446339951302" fill="#08776f"><title>Bin 29, +453.125 kHz, 0.619574 counts squared</title></rect>
+<rect x="843" y="329.5896022852029" width="6" height="138.4103977147971" fill="#08776f"><title>Bin 30, +468.75 kHz, 0.620827 counts squared</title></rect>
+<rect x="851" y="330.3791888189594" width="6" height="137.6208111810406" fill="#08776f"><title>Bin 31, +484.375 kHz, 0.613587 counts squared</title></rect>
+<rect x="859" y="331.2494001725536" width="6" height="136.75059982744642" fill="#08776f"><title>Bin 32, +500 kHz, 0.605706 counts squared</title></rect>
+<rect x="867" y="332.0863090799855" width="6" height="135.91369092001452" fill="#08776f"><title>Bin 33, +515.625 kHz, 0.598222 counts squared</title></rect>
+<rect x="875" y="330.79265416704976" width="6" height="137.20734583295024" fill="#08776f"><title>Bin 34, +531.25 kHz, 0.60983 counts squared</title></rect>
+<rect x="883" y="330.1516917663271" width="6" height="137.84830823367292" fill="#08776f"><title>Bin 35, +546.875 kHz, 0.615664 counts squared</title></rect>
+<rect x="891" y="330.678108725286" width="6" height="137.321891274714" fill="#08776f"><title>Bin 36, +562.5 kHz, 0.610868 counts squared</title></rect>
+<rect x="899" y="331.32412740715716" width="6" height="136.67587259284284" fill="#08776f"><title>Bin 37, +578.125 kHz, 0.605034 counts squared</title></rect>
+<rect x="907" y="331.1883213497065" width="6" height="136.81167865029352" fill="#08776f"><title>Bin 38, +593.75 kHz, 0.606256 counts squared</title></rect>
+<rect x="915" y="332.7356389583925" width="6" height="135.26436104160751" fill="#08776f"><title>Bin 39, +609.375 kHz, 0.592479 counts squared</title></rect>
+<rect x="923" y="333.48598312517606" width="6" height="134.51401687482394" fill="#08776f"><title>Bin 40, +625 kHz, 0.585912 counts squared</title></rect>
+<rect x="931" y="333.2337724737859" width="6" height="134.7662275262141" fill="#08776f"><title>Bin 41, +640.625 kHz, 0.588111 counts squared</title></rect>
+<rect x="939" y="333.2023124808853" width="6" height="134.79768751911467" fill="#08776f"><title>Bin 42, +656.25 kHz, 0.588386 counts squared</title></rect>
+<rect x="947" y="333.08359613082405" width="6" height="134.91640386917595" fill="#08776f"><title>Bin 43, +671.875 kHz, 0.589425 counts squared</title></rect>
+<rect x="955" y="334.3264684661378" width="6" height="133.67353153386222" fill="#08776f"><title>Bin 44, +687.5 kHz, 0.578642 counts squared</title></rect>
+<rect x="963" y="334.9619979960222" width="6" height="133.0380020039778" fill="#08776f"><title>Bin 45, +703.125 kHz, 0.573205 counts squared</title></rect>
+<rect x="971" y="335.4082991518872" width="6" height="132.5917008481128" fill="#08776f"><title>Bin 46, +718.75 kHz, 0.569417 counts squared</title></rect>
+<rect x="979" y="337.21627607194586" width="6" height="130.78372392805414" fill="#08776f"><title>Bin 47, +734.375 kHz, 0.554327 counts squared</title></rect>
+<rect x="987" y="337.2570925487715" width="6" height="130.74290745122852" fill="#08776f"><title>Bin 48, +750 kHz, 0.553991 counts squared</title></rect>
+<rect x="995" y="338.1463280715484" width="6" height="129.8536719284516" fill="#08776f"><title>Bin 49, +765.625 kHz, 0.546721 counts squared</title></rect>
+<rect x="1003" y="337.95478623006807" width="6" height="130.04521376993193" fill="#08776f"><title>Bin 50, +781.25 kHz, 0.548279 counts squared</title></rect>
+<rect x="1011" y="338.33087327287615" width="6" height="129.66912672712385" fill="#08776f"><title>Bin 51, +796.875 kHz, 0.545224 counts squared</title></rect>
+<rect x="1019" y="339.64474393086573" width="6" height="128.35525606913427" fill="#08776f"><title>Bin 52, +812.5 kHz, 0.534686 counts squared</title></rect>
+<rect x="1027" y="339.1122988632694" width="6" height="128.88770113673058" fill="#08776f"><title>Bin 53, +828.125 kHz, 0.538931 counts squared</title></rect>
+<rect x="1035" y="340.58580350604535" width="6" height="127.41419649395465" fill="#08776f"><title>Bin 54, +843.75 kHz, 0.527263 counts squared</title></rect>
+<rect x="1043" y="342.5003089499213" width="6" height="125.4996910500787" fill="#08776f"><title>Bin 55, +859.375 kHz, 0.512478 counts squared</title></rect>
+<rect x="1051" y="342.31999371300753" width="6" height="125.68000628699247" fill="#08776f"><title>Bin 56, +875 kHz, 0.513853 counts squared</title></rect>
+<rect x="1059" y="343.38480502231505" width="6" height="124.61519497768495" fill="#08776f"><title>Bin 57, +890.625 kHz, 0.505789 counts squared</title></rect>
+<rect x="1067" y="346.6457741251263" width="6" height="121.35422587487369" fill="#08776f"><title>Bin 58, +906.25 kHz, 0.481871 counts squared</title></rect>
+<rect x="1075" y="350.38332460926114" width="6" height="117.61667539073886" fill="#08776f"><title>Bin 59, +921.875 kHz, 0.455845 counts squared</title></rect>
+<rect x="1083" y="360.855624764906" width="6" height="107.144375235094" fill="#08776f"><title>Bin 60, +937.5 kHz, 0.39017 counts squared</title></rect>
+<rect x="1091" y="375.03478654363965" width="6" height="92.96521345636035" fill="#08776f"><title>Bin 61, +953.125 kHz, 0.316064 counts squared</title></rect>
+<rect x="1099" y="395.90242046403574" width="6" height="72.09757953596426" fill="#08776f"><title>Bin 62, +968.75 kHz, 0.231817 counts squared</title></rect>
+<rect x="1107" y="421.94864194882564" width="6" height="46.05135805117436" fill="#08776f"><title>Bin 63, +984.375 kHz, 0.157437 counts squared</title></rect>
+<text x="602" y="533" font-size="17" text-anchor="middle">Frequency offset from LO (kHz)</text>
+<text x="58" y="577" font-size="16">Power in dB relative to 1 squared ADC count. Orange marks the LO bin. Empty bins rounded to zero.</text>
+<text x="58" y="601" font-size="14" fill="#506978">The first 31 frames are excluded. Values are uncalibrated and include the effect of integer rounding.</text>
+</g></svg>

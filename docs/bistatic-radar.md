@@ -230,7 +230,7 @@ among false alarms) and a short end-to-end run.
 
 ## C5: first real capture (2026-12-22, WCIU-TV 527 MHz)
 
-`pluto-capture --lo 527 --rate 2.4 --gain 40 40 --seconds 10` from hft02
+`pluto-radar-capture --lo 527 --rate 2.4 --gain 40 40 --seconds 10` from hft02
 went to `/mnt/hd2/fa26-ie421-grp23/captures/first/run1797913033`.
 Everything below came from `scripts/caf_summary.py` on the first 0.5 s.
 

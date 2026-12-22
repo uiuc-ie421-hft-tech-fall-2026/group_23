@@ -107,7 +107,7 @@ the standard Apache gateway for browser-based remote access. The hft02
 setup is the course's own, so we have no direct SSH or VPN from home.
 In practice:
 
-- Everything that talks to the board (`iio_*`, `pluto-capture`, iperf3)
+- Everything that talks to the board (`iio_*`, `pluto-radar-capture`, iperf3)
   runs **on hft02**, with `--uri ip:10.30.200.47`.
 - Copy and paste go through Guacamole's side menu (Ctrl+Alt+Shift).
   Getting files out depends on whether its file-transfer drawer is enabled
