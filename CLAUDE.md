@@ -11,6 +11,10 @@ channels, and later do passive bistatic radar. See `README.md`.
   The PL has 220 DSP48E1 and 140 BRAM36; the PS is a dual-core Cortex-A9.
 - RF frontend is an AD9361 (2R2T, 61.44 MSPS max, 12-bit I/Q).
 - Host link is 1 GbE.
+- Our unit is a Hamgeek ZYNQSDR (LibreSDR/Pluto+ family), 40 MHz refclk. Its
+  device tree claims `Z7010/AD9363` for host compatibility; trust `PSS_IDCODE`
+  instead. Its LO range depends on a U-Boot setting. See `docs/board.md`.
+- Shared interfaces I1–I3 are specified in `docs/interfaces.md`.
 
 ## What to work on
 

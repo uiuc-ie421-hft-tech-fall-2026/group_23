@@ -146,7 +146,7 @@ localhost test, run the receiver first in the appropriate environment.
 
 | Direction | Receiver | Sender |
 |---|---|---|
-| Adi → Section A | `pluto-receive run.json --wire-version 1 --initial-ms 60000` | `pluto-send --run run.json --format ci16` |
+| Adi → Section A | `pluto-receive run.json --wire-version 1 --initial-ms 60000` | `pluto-fake-send --run run.json --format ci16` |
 | Section A → Adi | `pluto-recv --run run.json` | `pluto-send run.json --wire-version 1 --traffic-samples 1024` |
 
 For narrower feeds set `wire_encoding` in the shared file and choose

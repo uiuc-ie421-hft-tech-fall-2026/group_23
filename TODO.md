@@ -13,15 +13,20 @@ the real piece arrives.
 
 ## Interfaces (agree on these first, as a team; no board needed)
 
-I2 is published in [the channelizer specification](docs/channelizer.md#run-configuration-i2).
+Agreed team format (2026-12-20/21) is in `docs/interfaces.md`. It follows
+Oviyan's spec on `oviyan/iq-streaming-and-capture`, and both sets of tools
+were verified against each other over UDP.
 
-- [ ] **I1. Capture format:** SigMF, `ci16_le`, with `core:sample_rate`,
-      `core:frequency`, RX chain id and gain in metadata. All three streams
-      read and write this.
-      per channel. Owned by B; C designs its processing around the output rate.
-- [ ] **I3. Channelized stream wire format:** UDP packet layout (sequence
-      number, sample timestamp, RX id, channel id, payload of `ci16` samples).
-      B produces it, A carries and receives it. Write it down in `docs/`.
+- [x] **I1. Recordings:** a run directory with `run.json` and `rx{N}_ch{NNN}`
+      SigMF pairs, `ci16_le` on disk, `pluto:` namespace, gaps as
+      `core:global_index` capture segments.
+- [x] **I2. run.json:** JSON v1 FM profile (fs, M, oversampling, output rate,
+      optional `receivers` roles, selected bins); v2 adds `mode` (fm/raw) and
+      `wire_encoding`.
+- [x] **I3. UDP:** 24-byte header, version 2, `sample_format` (ci16 / ci8 /
+      packed ci12), port 50000.
+- [x] Team test: simulated 2-RX stream with one dropped packet. It passes
+      with our tools and Oviyan's at either end.
 
 ## A. Link: throughput and latency (`board/`, host tools, `docs/tuning.md`)
 
@@ -72,9 +77,9 @@ on synthetic data.
 - [ ] C2. Model the Chicago geometry: stations on Willis/Hancock, receiver site, O'Hare/Midway approaches
 - [ ] C3. Cross-ambiguity function + direct-path cancellation on synthetic data, at the channel rate from I2
 - [ ] C4. Find public FM passive-radar datasets to test C3 on real signals before we have the board
-- [ ] C5. **board** Two-channel (ref + surveillance) capture of one station at ~1–2.5 MSPS with stock firmware
+- [ ] C5. **board** Two-channel (ref + surveillance) capture of one station at ~1–2.5 MSPS with stock firmware (needs a board with working RX1 + RX2, FM antennas left connected, and A6a)
 - [ ] C6. **board** Cross-ambiguity function on real captures
-- [ ] C7. ADS-B ground truth with an RTL-SDR at 1090 MHz (needs an RTL-SDR, not the Pluto+)
+- [ ] C7. ADS-B ground truth at 1090 MHz: ask for Prof. Lariviere's multichannel ADS-B recordings first, otherwise an RTL-SDR
 - [ ] C8. **board** Run on channelized multi-station output (**needs B8, A2**)
 
 ## Done

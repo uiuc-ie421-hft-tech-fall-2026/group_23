@@ -50,6 +50,29 @@ pluto-bench captures/large-buffer --msps 6 8 --encodings ci16_le ci12_packed_le 
   queuing for delivered packets only. A sample index tells us relative
   signal time. It cannot measure one-way latency across machines by itself.
 
+## Stream A tools
+
+All speak the interfaces in `docs/interfaces.md`.
+
+```sh
+uv run pluto-synth --out captures/synth --seconds 1 --wideband --channels  # A1: SigMF test input
+uv run pluto-recv --run run1.json --out captures/rx                        # A2: receive I3, count loss/lag
+uv run pluto-fake-send --write-run run1.json --seconds 10                       # fake board, real-time
+uv run pluto-fake-send --max-rate --pool 64 --seconds 20                        # stress: replayed payloads
+uv run pluto-fake-send --drop 1:5:100                                           # drop rx 1, ch 5, seq 100
+```
+
+The receiver reports per-stream lost packets and the exact missing sample
+ranges, kernel UDP drops (`RcvbufErrors`, system-wide) and arrival-lag
+spread against the sample clock (only meaningful when the sender is paced
+in real time).
+
+## Results log
+
+| Date | Change | MSPS sustained | Notes |
+|---|---|---|---|
+| 2026-12 | Prof. Lariviere's observation, Pluto+ → host over GbE, method not yet known | ~12.5 (≈50 MB/s, 400 Mb/s) | Reported as the current practical ceiling; he attributes it to the board's network path. Confirm how it was measured (tool, buffer size, 1 or 2 RX) and re-measure from a lab host (see `docs/board.md`, remote access). |
+| 2026-12-19 | Baseline, host loopback only (no NIC, no board): Python `pluto-recv`, 32 MB SO_RCVBUF, 4 streams × 256 ci16/pkt, `pluto-fake-send --max-rate --pool 64` | ~25 (≈100k pkts/s received) | Intel Core Ultra 7 258V laptop. Sender hit 145k pkts/s; receiver lost 40,468 of 125,000, exactly equal to kernel RcvbufErrors. Real-time 2 RX × 2 ch (6.25k pkts/s): 0 loss, lag spread 13 ms (mostly the Python sender's pacing). Need for 8 ch × 2 RX: 25k pkts/s. |
 ## Recording benchmarks
 
 Start with a small local test. This command writes the two SigMF streams
