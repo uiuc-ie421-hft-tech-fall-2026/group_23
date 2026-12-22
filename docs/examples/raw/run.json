@@ -1,0 +1,8 @@
+{
+  "format_version": 2,
+  "run_id": 8,
+  "mode": "raw",
+  "center_frequency_hz": 1090000000,
+  "input_sample_rate_hz": 8000000,
+  "wire_encoding": "ci12_packed_le"
+}
