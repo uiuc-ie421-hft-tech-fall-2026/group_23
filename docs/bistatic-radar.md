@@ -338,3 +338,49 @@ C3. It may also be worth asking Prof. Lariviere whether he has captures.
 
 - Direct-path interference cancellation is the main practical hurdle.
 - Range resolution ≈ c / (2·B): about 750 m for a 200 kHz FM signal.
+
+## C6: reference from the surveillance channel (ATSC reconstruction)
+
+Our two antennas don't see the same signal (C5), so a separate reference
+is no use yet. ATSC 1.0 is a known digital waveform, so we rebuild the
+reference from one receiver instead (`host/pluto_channelizer/atsc.py`):
+
+1. **Pilot.** Find the pilot tone (309.44 kHz above the channel's lower
+   edge), then track its slow phase.
+2. **Timing.** Upsample before mixing the pilot to 0 Hz; otherwise the
+   6 MHz channel aliases at 8 MS/s. Take Re{}, apply the RRC matched filter
+   (roll-off 0.1152), then fold the segment-sync correlation over chunks
+   of 32 segments and fit symbol timing t0 + j*T, which gives the clock
+   offset.
+3. **Equalize and decide.** A real T-spaced equalizer reaching 32 symbols
+   ahead and 320 behind (about 30 µs of multipath) is trained on the
+   segment syncs, then refined by decision-directed Wiener steps (a
+   Toeplitz solve). Each output is sliced to the nearest 8-VSB level.
+4. **Re-modulate.** Turn the decisions back into a waveform at the
+   capture's timing and pilot offset, track phase against the received
+   signal (all of its power, not just the pilot's), and scale it to match.
+
+Synthetic results: 8 MS/s, RF 23 centred at 527 MHz. "Cancellation" is
+ECA run on the noise-free received signal, with the clean copy as the
+reference.
+
+| SNR | multipath | symbol EVM | cancellation |
+|---|---|---|---|
+| 30 dB | none | −30 dB | 37.5 dB |
+| 25 dB | none | −26 dB | 35 dB |
+| 20 dB | none | −21 dB | 25 dB |
+| 25 dB | 0.4 @ 2 µs, 0.2 @ 15 µs | −21 dB | 27 dB |
+| 15 dB | three echoes | −18 dB | 14 dB |
+
+The clock offset is recovered to within 0.01 ppm (planted at +2 and
+−4 ppm).
+
+Below about 25 dB SNR, wrong symbol decisions limit cancellation. ATSC's
+error correction would fix most of them: decode the trellis code (12
+interleaved Viterbi decoders), then RS(207,187), then re-encode. That's
+the next step if real captures land below 25 dB. Between it and a 40 dB
+target, a residual 3–10 dB can also come from batched ECA.
+
+On a real capture, run `scripts/atsc_reference.py <run_dir> --rx 1
+--channel 23`. It needs the full channel in view: `--lo 527 --rate 8
+--bw 7`. The 2.4 MS/s first capture is too narrow.

@@ -140,3 +140,68 @@ sit at an excess range and Doppler that `pluto-geometry` can explain.
 - Commands that worked, and the U-Boot values before and after → `docs/board.md`.
 - Throughput rows → `docs/tuning.md`.
 - Where the captures live (under `/mnt/hd2/fa26-ie421-grp23`; they're too big for git).
+
+## Next session: ATSC reference (C6)
+
+Do the steps in order. Each step is cheap and can stop the plan early.
+Coordinate with Oviyan and the GPS group first, because the board and
+hft02 are shared. `pluto-radar-capture` now puts back the board's settings
+(LO, rate, bandwidth, enabled channels, gain modes and manual gains,
+port) when it exits, even after an error or Ctrl-C; use `--no-restore`
+to keep ours. It prints the settings it found first, so keep that line.
+
+```sh
+C=/mnt/hd2/fa26-ie421-grp23/captures
+```
+
+1. **Is RF 23 still ATSC 1.0?** This needs no board time: run it on the
+   first capture. Weigel tested ATSC 3.0 on UHF 23 from Willis in 2018,
+   and WBBM now hosts Chicago's ATSC 3.0, so check before building on it.
+   ```sh
+   uv run python scripts/tv_standard.py $(ls -d $C/first/run* | tail -1) --channel 23
+   ```
+   A verdict of ATSC 3.0, or "unclear", means `atsc.py` can't rebuild
+   it. Pick another 1.0 station (WGN-TV RF 19, `--lo 503`, a 2.4 MS/s
+   10 s capture) and test that the same way.
+2. **Throughput.** Record one channel into RAM first; the reconstruction
+   needs only RX2.
+   ```sh
+   uv run pluto-radar-capture --lo 527 --rate 8 --bw 7 --gain 40 40 --rx 2 --ram --seconds 3 --out $C/atsc
+   ```
+   - `slow_buffers` must be 0. Otherwise retry at `--rate 6.4 --bw 6`.
+     It does as well on synthetic data (36 vs 38 dB), but neighbouring
+     channels alias closer at 6.4.
+   - `peak_dbfs` must be below about −3, or there's clipping. The
+     neighbouring channels add power at 8 MHz, so if it's close, lower
+     the gain.
+   - Only after that works, try `--rx both`: 64 MB/s over the network.
+3. **Standard and pilot on the wide capture:**
+   `scripts/tv_standard.py $(ls -d $C/atsc/run* | tail -1) --channel 23`.
+   - The pilot should stand 30+ dB above its surroundings.
+   - "mirror" much stronger than "pilot" means inverted I/Q.
+     `atsc_reference.py` detects that and corrects it.
+4. **Reconstruction.**
+   `scripts/atsc_reference.py <run> --rx 1 --channel 23` prints the clock
+   offset, symbol EVM and in-channel cancellation.
+   - EVM ≤ −25 dB: good; expect about 35 dB cancellation. Move on to the
+     CAF with the reconstructed reference.
+   - EVM −18 to −25 dB: decisions are limiting. The next code step is
+     ATSC trellis (Viterbi) decoding before re-modulating.
+   - Timing residual ≫ 0.05 samples, or a warning about overflows: the
+     timing fit assumes no gaps, so use a window without dropped buffers
+     (`--offset`).
+
+Anticipated problems, with what's in place for each:
+
+| Risk | Sign | What to do |
+|---|---|---|
+| RF 23 is ATSC 3.0 | tv_standard verdict | Use another 1.0 station (step 1) |
+| Board can't stream 8 MS/s × 2 | slow_buffers > 0 | `--rx 2 --ram`; 6.4 MS/s |
+| Clipping from neighbouring channels | peak_dbfs > −3 | Lower `--gain` |
+| Board / LO frequency offset | pilot "found" kHz off | Searched ±50 kHz; noted in output |
+| Inverted spectrum | mirror ≫ pilot | Conjugated automatically |
+| Neighbouring channels in view | cancellation looks capped | Measured in-channel only (`channel_filter`) |
+| Low SNR → symbol errors | EVM > −25 dB | Trellis decoding (next code step) |
+| Dropped samples | overflow annotation | Choose `--offset` past it |
+| Shared board left retuned | — | Automatic restore at exit |
+| Long runs are slow to demodulate | ~1–2 min per 0.5 s on hft02 (estimated) | Process in 0.5 s blocks (to do) |
