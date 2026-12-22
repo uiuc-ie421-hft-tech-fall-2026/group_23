@@ -73,8 +73,8 @@ Nearly all of it runs in simulation against `pfb.py`.
 Goal: detect aircraft using FM broadcast as the illuminator. Starts in MATLAB
 on synthetic data.
 
-- [ ] C2. Model the Chicago geometry: stations on Willis/Hancock, receiver site, O'Hare/Midway approaches (needs the receiver site; use `radarScenario` + `bistaticFreeSpacePath`)
-- [ ] C4. Find public FM passive-radar datasets to test C3 on real signals before we have the board
+- [ ] C2b. Pick the receiver site with `pluto-geometry` (far from the towers, view of the approach, roof access); look up ERPs in FCC LMS for the rest of the stations
+- [ ] C3c. Stress ECA at realistic direct/echo ratios (60–100 dB), with multipath clutter and 12-bit quantization in `pluto-synth`; check near-zero-Doppler targets survive the notch
 - [ ] C5. **board** Two-channel (ref + surveillance) capture of one station at ~1–2.5 MSPS with stock firmware (needs a board with working RX1 + RX2, FM antennas left connected, and A6a)
 - [ ] C6. **board** Cross-ambiguity function on real captures
 - [ ] C7. ADS-B ground truth at 1090 MHz: ask for Prof. Lariviere's multichannel ADS-B recordings first, otherwise an RTL-SDR
@@ -89,6 +89,8 @@ on synthetic data.
 - [x] B3. Pick fs and M (power of 2) so the bins line up with the 200 kHz FM grid; publish as I2
 - [x] B4. Fixed-point Python model of the PFB matching the planned HDL bit widths
 - [x] B6. HDL PFB + channel select, simulated bit-exact against the fixed-point model; DSP48/BRAM count vs 220/140
+- [x] C2. Chicago geometry model + link budget for any receiver site (`pluto-geometry`), checked against `bistaticFreeSpacePath`
+- [x] C4. Public FM passive-radar datasets: none usable (the passiveRadar recording link is dead); record our own (C5). See `docs/bistatic-radar.md`
 - [x] C1. Radar Toolbox bistatic TX/RX/target example run headless (`matlab/bistatic/c1_toolbox_example.m`)
 - [x] C3. ECA + CAF in MATLAB (`eca.m`, `caf_batches.m`, `read_sigmf_stream.m`), matching the Python reference cell for cell (`tests/test_matlab.py`)
 - [x] C3 (Python). ECA + CAF + CFAR reference with `pluto-caf` CLI, tested on synthetic echoes (`docs/bistatic-radar.md`)

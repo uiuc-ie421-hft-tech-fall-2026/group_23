@@ -17,7 +17,8 @@ def main(argv=None) -> None:
     ap.add_argument("surv", type=Path, help="surveillance recording (.sigmf-meta)")
     ap.add_argument("--cpi", type=float, default=0.5, help="coherent processing interval, s")
     ap.add_argument("--offset", type=float, default=0.0, help="start this many seconds in")
-    ap.add_argument("--max-range-km", type=float, default=60.0, help="max bistatic excess range")
+    ap.add_argument("--max-range-km", type=float, default=120.0,
+                    help="max bistatic excess range (O'Hare east-flow arrivals reach ~100 km; see pluto-geometry)")
     ap.add_argument("--max-doppler", type=float, default=400.0, help="Hz")
     ap.add_argument("--taps", type=int, default=32, help="ECA clutter taps (0 = no cancellation)")
     ap.add_argument("--batch", type=float, default=0.05, help="ECA batch length, s")

@@ -73,6 +73,78 @@ MATLAB R2026b on Wayland: the bundled Qt has no Wayland plugin. Run it with
 from Python must send output to a file rather than a pipe, because
 MathWorksServiceHost inherits the pipe and holds it open.
 
+## C2 geometry model (`pluto-geometry`)
+
+`host/pluto_channelizer/geometry.py` takes a receiver site as a parameter
+(we haven't chosen one yet), plus real transmitter sites (Willis, Hancock)
+and O'Hare/Midway final-approach tracks (straight in, 3° glide, 75 m/s from
+30 km). Along each track it computes:
+
+- bistatic excess range and Doppler;
+- echo SNR after the CPI, using ITU-R P.372 urban man-made noise (about
+  22 dB above kT0 at 91.5 MHz), 10 m² RCS and a 7 dBi Yagi;
+- the direct-path to echo ratio that cancellation must reach.
+
+Its conventions are checked against Radar Toolbox `bistaticFreeSpacePath`
+to 1e-5 m and 1e-5 Hz (`tests/test_geometry.py`).
+
+```sh
+uv run --extra plot pluto-geometry --rx 41.970,-87.763,210 --station WBEZ --approach ORD-west-flow --plot geom.png
+```
+
+Sweep over three **illustrative** sites (placeholders, not proposals), using
+WBEZ (5.7 kW, Hancock) and WGCI (3.7 kW, Willis) and O'Hare arrivals in
+both flows:
+
+| Site | Baseline | Excess range | Doppler | SNR after 0.5 s | Direct/echo |
+|---|---|---|---|---|---|
+| near O'Hare (Rosemont) | 22 km | 0–66 km | ±50 Hz | 18–71 dB | 48–100 dB |
+| NW side (Jefferson Park) | 14 km | 1–82 km | ±50 Hz | 16–60 dB | 62–105 dB |
+| near the Loop (UIC) | 2–4 km | 17–104 km | ±50 Hz | 14–44 dB | 90–126 dB |
+
+What this means:
+
+- **SNR isn't the limit; direct-path interference is.** Even the worst case
+  has over 14 dB after integration, but the direct signal is 48–126 dB
+  above the echo. The 12-bit ADC gives about 70 dB of instantaneous range,
+  so a site far from the towers, with the surveillance antenna's back
+  toward them, matters more than being close to the airport. Being close
+  to the towers (the Loop) is the worst choice.
+- **Final-approach Doppler is small** (±50 Hz) and crosses 0 Hz where the
+  track passes the site. Those detections fall into ECA's zero-Doppler
+  notch, so keep the notch narrow: a long CPI, and few extra Doppler bins.
+- **Excess range reaches about 100 km** for east-flow arrivals. At 400 kS/s
+  that is about 135 delay bins; `pluto-caf` now defaults to 120 km.
+- Not modelled: terrain/buildings (line of sight), multipath clutter, antenna
+  patterns, and real bistatic RCS. Station ERPs for most stations still need
+  looking up in FCC LMS; runway positions are approximated from the airport
+  reference point.
+
+## C4 public datasets (Dec 2026)
+
+Nothing usable was found:
+
+- **Max-Manning/passiveRadar** (MIT code): its README links a >6 GB HDF5
+  FM recording (2.4 MS/s, 101.9 MHz, separate `/data/ref` and
+  `/data/srv`, aircraft present, no ADS-B truth). **The Google Drive file
+  is gone** (404 Page Not Found as of 2026-12-19). Its processing (block
+  LS clutter filter at 0, ±1, ±2 Hz, then Kaiser-windowed CAF, 2 s CPI,
+  ±256 Hz, 200 km) is a useful reference for our parameters.
+- **MathWorks "Validating Passive Radar Model with Real World Data"**
+  (`openExample('radar/ValidatingPassiveRadarModelExample')`): a 10 GHz
+  ADALM-PHASER capture of a car with a noise-like waveform. It's not FM, but
+  its DSI Wiener-Hopf filter and SINR metric are worth comparing against.
+- **30hours/blah2**: an open-source real-time passive radar (B210, HackRF,
+  RTL-SDR) that can record raw IQ. It's software, not data, but a good
+  reference implementation.
+- A simulated FM passive-radar set exists on Zenodo (FERS simulator), which
+  adds nothing over `pluto-synth`.
+
+The conclusion is to record our own. The Pluto+'s two RX chains share one
+LO and sample clock, which is the hard requirement (separate RTL-SDRs need a
+shared-clock modification). A small capture (C5) is the first real test of
+C3. It may also be worth asking Prof. Lariviere whether he has captures.
+
 ## Notes
 
 - Direct-path interference cancellation is the main practical hurdle.
