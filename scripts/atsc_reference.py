@@ -3,7 +3,7 @@
     uv run python scripts/atsc_reference.py <run_dir> [--rx 1] [--channel 23] [--seconds 0.5]
 
 Needs a capture that covers the whole 6 MHz channel, e.g.
-    pluto-capture --lo 527 --rate 8 --bw 7 ...   (RF 23, pilot at 524.309 MHz)
+    pluto-radar-capture --lo 527 --rate 8 --bw 7 ...   (RF 23, pilot at 524.309 MHz)
 
 Prints pilot offset, clock offset, symbol EVM, then direct-path cancellation (ECA, two-sided
 taps) of the chosen receiver using (a) the other receiver and (b) the reconstructed reference.
