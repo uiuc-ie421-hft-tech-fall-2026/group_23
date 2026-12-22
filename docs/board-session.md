@@ -26,7 +26,7 @@ uv run python -c "import adi, iio; print(iio.version)"   # should print libiio (
 ```
 
 hft02's libiio is 0.23, and we lock pylibiio 0.25. That pair works:
-`pluto-capture --probe-only` ran from hft02 on 2026-12-21. To get the
+`pluto-radar-capture --probe-only` ran from hft02 on 2026-12-21. To get the
 repo onto hft02, use a read-only deploy key, since the repo is private. If the host has no `iio_info`/`iio_readdev`, use the Python
 equivalents in steps 1 and 3, or ask for `libiio-utils`.
 
@@ -39,7 +39,7 @@ which board has the bad RX1.
 ```sh
 ssh root@BOARD 'cat /opt/VERSIONS; uname -r; devmem 0xf8000530; tr "\0" " " < /proc/device-tree/model; echo'
 iio_attr -u ip:BOARD -c ad9361-phy altvoltage0 frequency_available   # LO range
-uv run pluto-capture --uri ip:BOARD --ssh-host BOARD --refclk <tcxo-40MHz|ext-10MHz> --probe-only > probe.json
+uv run pluto-radar-capture --uri ip:BOARD --ssh-host BOARD --refclk <tcxo-40MHz|ext-10MHz> --probe-only > probe.json
 ```
 
 `--probe-only` changes nothing. It saves identity, RF settings and every
@@ -75,7 +75,7 @@ more echo SNR than FM and 125 m range resolution at 2.4 MS/s (see
 `docs/bistatic-radar.md`).
 
 ```sh
-uv run pluto-capture --uri ip:BOARD --lo 527 --rate 2.4 --gain 20 20 --refclk <source> --seconds 30 --out $C/atsc
+uv run pluto-radar-capture --uri ip:BOARD --lo 527 --rate 2.4 --gain 20 20 --refclk <source> --seconds 30 --out $C/atsc
 R=$(ls -d $C/atsc/run* | tail -1)
 uv run --extra plot pluto-caf $R/rx0_ch000.sigmf-meta $R/rx1_ch000.sigmf-meta \
     --cpi 0.5 --max-doppler 400 --plot caf_atsc.png
@@ -102,7 +102,7 @@ and with only voltage0/voltage1 (1 RX). Log each row in `docs/tuning.md`
 ## 4. RX health and coherence (before trusting any radar capture)
 
 ```sh
-uv run pluto-capture --uri ip:BOARD --lo 90.8 --rate 2.4 --gain 30 30 --seconds 2 --out $C/health
+uv run pluto-radar-capture --uri ip:BOARD --lo 90.8 --rate 2.4 --gain 30 30 --seconds 2 --out $C/health
 ```
 
 - Compare `level.rx0` and `level.rx1` in the output. Equal antennas
@@ -120,9 +120,9 @@ station sits away from DC/LO leakage. Pick gains so `peak_dbfs` is about
 −10 to −6 dBFS on the stronger channel: the direct path must not clip.
 
 ```sh
-uv run pluto-capture --uri ip:BOARD --ssh-host BOARD --lo 90.8 --rate 2.4 --gain 30 30 \
+uv run pluto-radar-capture --uri ip:BOARD --ssh-host BOARD --lo 90.8 --rate 2.4 --gain 30 30 \
     --refclk <source> --seconds 30 --out $C/c5
-R=$(ls -d $C/c5/run* | grep -v _ | tail -1)     # the run directory pluto-capture just wrote
+R=$(ls -d $C/c5/run* | grep -v _ | tail -1)     # the run directory pluto-radar-capture just wrote
 uv run pluto-narrow --station 91.5 $R/rx0_ch000.sigmf-meta $R/rx1_ch000.sigmf-meta   # writes ${R}_915/
 uv run --extra plot pluto-caf ${R}_915/rx0_ch000.sigmf-meta ${R}_915/rx1_ch000.sigmf-meta \
     --cpi 1.0 --plot caf_c5.png

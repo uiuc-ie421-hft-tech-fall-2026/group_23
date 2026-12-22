@@ -1,208 +1,187 @@
-"""pluto-capture: coherent RX1+RX2 capture from the Pluto+ to I1 (SigMF) recordings.
-
-Writes a raw (JSON v2) run directory, `run<id>/` with `run.json`, `rx0_ch000` and
-`rx1_ch000` (docs/interfaces.md, I1), with the
-full I1 metadata: hardware identity, every RF setting, and a dump of every
-readable IIO attribute (`pluto:hardware.iio`). Both RX share one sample clock, so
-sample index n is the same instant on both files.
-
-Overflow: libiio 0.x drops samples silently when the host can't keep up.
-We can't see the drop, so buffers that took much longer than their duration
-are recorded as `pluto:overflow_suspected` annotations; treat those
-regions with suspicion. Keep the rate low (2.4 MS/s is plenty for one FM
-station) and kernel buffers high.
-
-Needs `uv sync --extra sdr` and the libiio system library.
-"""
-
-from __future__ import annotations
+"""Finite AD9361 capture through pyadi-iio. Hardware imports are lazy."""
 
 import argparse
-import subprocess
-import time
+from contextlib import ExitStack, nullcontext
+from datetime import datetime, timezone
+import json
 from pathlib import Path
+import re
+import time
 
 import numpy as np
 
-from . import runcfg, sigmf_io
+from .config import raw_run, recording
+from .sigmf_io import stem, to_iq, write_meta
 
 
-def iio_dump(ctx) -> dict:
-    """Every readable attribute in the IIO context, as strings."""
-    out = {}
-    if ctx is None:
-        return out
-    for k, v in getattr(ctx, "attrs", {}).items():
-        out[f"context/{k}"] = str(v)
-    for dev in ctx.devices:
-        for name, a in dev.attrs.items():
-            try:
-                out[f"{dev.name}//{name}"] = a.value
-            except Exception:                 # noqa: BLE001 - unreadable attrs are normal
-                pass
-        for ch in dev.channels:
-            for name, a in ch.attrs.items():
-                try:
-                    out[f"{dev.name}/{ch.id}{'-out' if ch.output else ''}/{name}"] = a.value
-                except Exception:             # noqa: BLE001
-                    pass
-    return out
-
-
-def ssh_facts(host: str | None) -> dict:
-    """Board facts only a shell can see. Needs key-based ssh as root; skipped if it fails."""
-    if not host:
-        return {}
-    cmds = {"versions": "cat /opt/VERSIONS", "uname": "uname -r", "pss_idcode": "devmem 0xf8000530",
-            "model": "tr '\\0' ' ' < /proc/device-tree/model"}
-    out = {}
-    for k, c in cmds.items():
-        try:
-            r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", f"root@{host}", c],
-                               capture_output=True, text=True, timeout=15)
-            if r.returncode == 0:
-                out[k] = r.stdout.strip()
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    return out
-
-
-def configure(sdr, *, fs: int, lo: int, bw: int, gain: list[float | None], port: str, buffer: int,
-              kernel_buffers: int) -> None:
-    sdr.sample_rate = fs
-    sdr.rx_rf_bandwidth = bw
-    sdr.rx_lo = lo
-    sdr.rx_enabled_channels = [0, 1]
-    for i, g in enumerate(gain):
-        setattr(sdr, f"gain_control_mode_chan{i}", "slow_attack" if g is None else "manual")
-        if g is not None:
-            setattr(sdr, f"rx_hardwaregain_chan{i}", g)
-    sdr.rx_buffer_size = buffer
-    phy = sdr.ctx.find_device("ad9361-phy") if getattr(sdr, "ctx", None) else None
-    if phy is not None:
-        phy.find_channel("voltage0", False).attrs["rf_port_select"].value = port
+def attribute(device, channel, name, output=False):
     try:
-        sdr._rxadc.set_kernel_buffers_count(kernel_buffers)
-    except AttributeError:
-        pass
+        return device.find_channel(channel, output).attrs[name].value
+    except (AttributeError, KeyError, OSError):
+        return None
 
 
-def rf_settings(sdr, iio: dict, refclk_source: str) -> dict:
-    lo_range = iio.get("ad9361-phy/altvoltage0-out/frequency_available", "")
-    rf = {}
-    for i in range(2):
-        rf[str(i)] = {
-            "lo_hz": int(sdr.rx_lo), "sample_rate_hz": int(sdr.sample_rate),
-            "rf_bandwidth_hz": int(sdr.rx_rf_bandwidth),
-            "rf_port": iio.get(f"ad9361-phy/voltage{i}/rf_port_select"),
-            "gain_control_mode": getattr(sdr, f"gain_control_mode_chan{i}"),
-            "hardware_gain_db": float(getattr(sdr, f"rx_hardwaregain_chan{i}")),
-            "bias_tee": None,
-            "fir_enabled": iio.get("ad9361-phy/voltage0/filter_fir_en"),
-            "lo_range_hz": lo_range, "refclk_source": refclk_source,
-        }
-    return rf
-
-
-def device_info(iio: dict, ssh: dict, refclk_source: str) -> dict:
-    return {"board": iio.get("context/hw_model", "Pluto+ (unknown model string)"),
-            "serial": iio.get("context/hw_serial"), "fw_version": iio.get("context/fw_version"),
-            "pss_idcode": ssh.get("pss_idcode"), "soc": "XC7Z020",
-            "firmware": {"versions": ssh.get("versions"), "kernel": ssh.get("uname") or iio.get("context/local,kernel")},
-            "model_string": ssh.get("model"), "refclk_source": refclk_source,
-            "refclk_hz": None}
-
-
-def capture(sdr, outdir: Path, seconds: float, run_id: int, device: dict, rf: dict, iio: dict,
-            slow_factor: float = 1.5, progress=print) -> dict:
-    fs = int(sdr.sample_rate)
-    n_buf = int(sdr.rx_buffer_size)
-    buf_s = n_buf / fs
-    total = int(np.ceil(seconds * fs / n_buf))
-    # I1: a raw (JSON v2) run directory, one rx{N}_ch000 stream per RX.
-    sigmf_io.write_run(outdir, runcfg.raw_run(run_id, int(sdr.rx_lo), fs, receivers=[
-        {"rx_id": 0, "chain": "RX1", "role": "reference"}, {"rx_id": 1, "chain": "RX2", "role": "surveillance"}]))
-    writers = []
-    for rx in range(2):
-        g = sigmf_io.global_meta(sample_rate=fs, run_id=run_id, rx_id=rx, channel_id=None, source="pyadi-iio",
-                                 adc_bits=12, hardware={**device, "iio": iio}, receiver=rf.get(str(rx)),
-                                 recorder=sigmf_io.recorder_id("pluto-capture"),
-                                 hw=f"{device.get('board')} RX{rx + 1}")
-        writers.append(sigmf_io.Writer(outdir / sigmf_io.stream_name(rx, None), g, int(sdr.rx_lo)))
-    suspects = 0
-    idx = 0
-    p_sum = [0.0, 0.0]
-    peak = [0.0, 0.0]
-    t_prev = time.perf_counter()
-    for b in range(total):
-        data = sdr.rx()
-        now = time.perf_counter()
-        if b and now - t_prev > slow_factor * buf_s:
-            suspects += 1
-            for w in writers:
-                w.annotate(w.written, n_buf, overflow_suspected=True, refill_s=round(now - t_prev, 4))
-        t_prev = now
-        for rx, w in enumerate(writers):
-            d = np.asarray(data[rx])
-            p_sum[rx] += float(np.mean(np.abs(d) ** 2))
-            peak[rx] = max(peak[rx], float(np.max(np.abs(d.real)).item() if d.size else 0),
-                           float(np.max(np.abs(d.imag)).item() if d.size else 0))
-            w.write(d, idx)
-        idx += n_buf
-        if progress and b % max(1, int(1 / buf_s)) == 0:
-            progress(f"{idx / fs:6.1f} s captured, {suspects} slow buffers")
-    fsq = 2048.0 ** 2                          # 12-bit full scale, per I or Q
-    level = {f"rx{rx}": {"rms_dbfs": round(10 * np.log10(max(p_sum[rx] / max(total, 1), 1e-12) / (2 * fsq)), 1),
-                         "peak_dbfs": round(20 * np.log10(max(peak[rx], 1e-6) / 2048.0), 1)} for rx in range(2)}
-    for rx, w in enumerate(writers):
-        w.meta["global"]["pluto:capture"] = {"buffer_size": n_buf, "buffers": total, "slow_buffers": suspects,
-                                             "slow_factor": slow_factor, **level[f"rx{rx}"]}
-    paths = [w.close() for w in writers]
-    return {"paths": [str(p) for p in paths], "samples": idx, "seconds": idx / fs, "slow_buffers": suspects,
-            "level": level}
-
-
-def main(argv=None) -> None:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--uri", default="ip:10.30.200.47", help="libiio URI of the board (as seen from hft02; DHCP)")
-    ap.add_argument("--ssh-host", help="also read /opt/VERSIONS and PSS_IDCODE over ssh (key auth)")
-    ap.add_argument("--lo", type=float, default=100.0, help="RX LO in MHz (e.g. the station, or 0.7 MHz off it)")
-    ap.add_argument("--rate", type=float, default=2.4, help="MS/s per channel (2.4 -> narrows to 400 kS/s by 6)")
-    ap.add_argument("--bw", type=float, help="RF bandwidth MHz (default: 0.8 x rate)")
-    ap.add_argument("--gain", nargs=2, default=["40", "40"], metavar=("RX1", "RX2"),
-                    help="dB per RX, or 'agc'")
-    ap.add_argument("--port", default="A_BALANCED")
-    ap.add_argument("--seconds", type=float, default=10.0)
-    ap.add_argument("--buffer", type=int, default=1 << 18)
-    ap.add_argument("--kernel-buffers", type=int, default=8)
-    ap.add_argument("--refclk", default="unknown", help="e.g. tcxo-40MHz, ext-10MHz-rubidium")
-    ap.add_argument("--out", type=Path, default=Path("captures"))
-    ap.add_argument("--probe-only", action="store_true", help="dump identity/settings JSON and exit")
-    a = ap.parse_args(argv)
-
-    import json
-
-    import adi  # pyadi-iio (uv sync --extra sdr)
-
-    sdr = adi.ad9361(uri=a.uri)
-    if a.probe_only:                      # read-only: don't touch the radio's settings
-        iio = iio_dump(sdr.ctx)
-        ssh = ssh_facts(a.ssh_host)
-        print(json.dumps({"device": device_info(iio, ssh, a.refclk), "rf": rf_settings(sdr, iio, a.refclk),
-                          "iio": iio}, indent=1))
+def check_frequency(available, frequency):
+    if not available:
         return
-    fs = int(round(a.rate * 1e6))
-    gains = [None if g == "agc" else float(g) for g in a.gain]
-    configure(sdr, fs=fs, lo=int(round(a.lo * 1e6)), bw=int(round((a.bw or 0.8 * a.rate) * 1e6)),
-              gain=gains, port=a.port, buffer=a.buffer, kernel_buffers=a.kernel_buffers)
-    iio = iio_dump(sdr.ctx)
-    ssh = ssh_facts(a.ssh_host)
-    dev = device_info(iio, ssh, a.refclk)
-    rf = rf_settings(sdr, iio, a.refclk)
-    run_id = int(time.time()) & 0xFFFFFFFF
-    res = capture(sdr, a.out / f"run{run_id}", a.seconds, run_id, dev, rf, iio)
-    print(json.dumps(res, indent=1))
+    # IIO reports [min step max] for a continuous tuning range.
+    match = re.fullmatch(r"\[\s*(\d+)\s+(\d+)\s+(\d+)\s*\]", available.strip())
+    if match:
+        low, step, high = map(int, match.groups())
+        if frequency < low or frequency > high or (step and (frequency - low) % step):
+            raise ValueError(f"RX LO {frequency} Hz outside available settings {available}")
 
 
-if __name__ == "__main__":
-    main()
+class OverflowMonitor:
+    """Count observed sticky overflow intervals on a confirmed ADI AXI ADC register map."""
+    status = 0x80000088
+    overflow = 1 << 2
+
+    def __init__(self, device):
+        self.device = device
+        self.count = 0
+        self.error = None
+        if device is not None:
+            self.poll()  # Acknowledge any stale indication before the first buffer.
+            self.count = 0
+
+    def poll(self):
+        if self.device is None:
+            return
+        try:
+            if self.device.reg_read(self.status) & self.overflow:
+                self.count += 1
+                self.device.reg_write(self.status, self.overflow)
+        except (AttributeError, OSError, RuntimeError) as exc:
+            self.error = str(exc)
+            self.device = None
+
+
+def capture(radio, output, *, run_id, frequency, rate, samples, receivers=2,
+            buffer_size=65536, bandwidth=None, gain=None, gain_mode=None,
+            check_overflow=False, extra=None):
+    if samples < 1 or buffer_size < 1 or receivers not in (1, 2):
+        raise ValueError("invalid sample count, buffer size or receiver count")
+    if gain is not None and gain_mode not in (None, "manual"):
+        raise ValueError("manual gain conflicts with automatic gain control")
+    if output is not None and Path(output).exists():
+        raise FileExistsError(output)
+    raw_run(run_id, frequency, rate)  # Validate requested values before configuring the radio.
+    phy = radio.ctx.find_device("ad9361-phy")
+    adc = radio.ctx.find_device("cf-ad9361-lpc")
+    available = attribute(phy, "altvoltage0", "frequency_available", True)
+    check_frequency(available, frequency)
+    radio.rx_enabled_channels = list(range(receivers))
+    radio.rx_buffer_size = min(buffer_size, samples)
+    radio.sample_rate = rate
+    radio.rx_lo = frequency
+    if bandwidth is not None:
+        radio.rx_rf_bandwidth = bandwidth
+    if gain is not None:
+        gain_mode = "manual"
+    for rx in range(receivers):
+        if gain_mode is not None:
+            setattr(radio, f"gain_control_mode_chan{rx}", gain_mode)
+        if gain is not None:
+            setattr(radio, f"rx_hardwaregain_chan{rx}", gain)
+
+    # Save readback values, including any rounding done by the device.
+    run = raw_run(run_id, int(radio.rx_lo), int(radio.sample_rate))
+    attrs = {k: str(getattr(v, "value", v)) for k, v in radio.ctx.attrs.items()}
+    hardware = {
+        "model": attrs.get("hw_model") or radio.ctx.description,
+        "serial_number": attrs.get("hw_serial", attrs.get("serial")),
+        "firmware_version": attrs.get("fw_version"),
+        "context": attrs, "available_lo_hz": available,
+        "rf_bandwidth_hz": int(radio.rx_rf_bandwidth),
+        "extra_settings": extra or {},
+    }
+    settings = []
+    for rx in range(receivers):
+        channel = f"voltage{rx}"
+        settings.append(dict(
+            gain_mode=getattr(radio, f"gain_control_mode_chan{rx}"),
+            gain_db=float(getattr(radio, f"rx_hardwaregain_chan{rx}")),
+            rf_port=attribute(phy, channel, "rf_port_select"),
+            bias_tee=attribute(phy, channel, "bias_tee_en"),
+        ))
+    with recording(output, run) if output is not None else nullcontext() as directory:
+        with ExitStack() as stack:
+            files = []
+            if directory:
+                for rx in range(receivers):
+                    path = stem(directory, rx, 0).with_suffix(".sigmf-data")
+                    files.append(stack.enter_context(path.open("wb")))
+            monitor = OverflowMonitor(adc if check_overflow else None)
+            if check_overflow and adc is None:
+                monitor.error = "cf-ad9361-lpc unavailable"
+            stack.callback(radio.rx_destroy_buffer)
+            start_time = datetime.now(timezone.utc).isoformat()
+            start = time.perf_counter()
+            done = 0
+            while done < samples:
+                data = radio.rx()
+                arrays = [data] if receivers == 1 else data
+                if len(arrays) != receivers or any(
+                    np.ndim(a) != 1 or not np.iscomplexobj(a) or len(a) != radio.rx_buffer_size
+                    for a in arrays
+                ):
+                    raise ValueError("unexpected receiver count, type or buffer length")
+                monitor.poll()
+                count = min(len(arrays[0]), samples - done)
+                for writer, values in zip(files, arrays):
+                    writer.write(to_iq(values[:count]).tobytes())
+                done += count
+        elapsed = time.perf_counter() - start
+        stats = dict(run_id=run_id, receivers=receivers, samples_per_rx=done,
+                     requested_rate_hz=rate, requested_center_frequency_hz=frequency,
+                     configured_rate_hz=run.rate, center_frequency_hz=run.channels[0],
+                     seconds=elapsed, payload_MB_s=done * 4 * receivers / elapsed / 1e6,
+                     delivered_msps_per_rx=done / elapsed / 1e6,
+                     buffer_samples=radio.rx_buffer_size, host_start_utc=start_time,
+                     # Preserve known overflows even if a later status read failed.
+                     overflow_intervals=monitor.count if monitor.device is not None or monitor.count else None,
+                     overflow_error=monitor.error, overflow_requested=check_overflow,
+                     recording=bool(directory))
+        if directory:
+            for rx in range(receivers):
+                write_meta(directory, run, rx, 0, source="pyadi-iio", hardware=hardware,
+                           receiver=settings[rx], capture=stats)
+        stats.update(hardware=hardware, receiver_settings=settings)
+        if directory:
+            (directory / "stats.json").write_text(json.dumps(stats, indent=2, allow_nan=False) + "\n")
+        return stats
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    dest = p.add_mutually_exclusive_group(required=True)
+    dest.add_argument("--output", type=Path)
+    dest.add_argument("--discard", action="store_true", help="measure without recording to disk")
+    p.add_argument("--uri", required=True)
+    p.add_argument("--run-id", required=True, type=int)
+    p.add_argument("--center-frequency", type=int, required=True)
+    p.add_argument("--sample-rate", type=int, required=True)
+    p.add_argument("--samples", type=int, required=True)
+    p.add_argument("--buffer-size", type=int, default=65536)
+    p.add_argument("--receivers", type=int, choices=(1, 2), default=2)
+    p.add_argument("--bandwidth", type=int)
+    p.add_argument("--gain", type=float, help="manual dB, applies to each input")
+    p.add_argument("--gain-mode", choices=("manual", "fast_attack", "slow_attack", "hybrid"))
+    p.add_argument("--check-overflow", action="store_true",
+                   help="poll and acknowledge ADI AXI ADC UI_OVF after each read")
+    p.add_argument("--extra", type=Path, help="JSON object with additional hardware settings")
+    a = p.parse_args()
+    extra = json.loads(a.extra.read_text()) if a.extra else {}
+    if not isinstance(extra, dict):
+        p.error("--extra requires a JSON object")
+    try:
+        import adi
+    except (ImportError, OSError) as exc:
+        p.error(f"install native libiio and the sdr extra: {exc}")
+    with adi.ad9361(uri=a.uri) as radio:
+        result = capture(radio, a.output, run_id=a.run_id, frequency=a.center_frequency,
+                         rate=a.sample_rate, samples=a.samples, receivers=a.receivers,
+                         buffer_size=a.buffer_size, bandwidth=a.bandwidth, gain=a.gain,
+                         gain_mode=a.gain_mode, check_overflow=a.check_overflow, extra=extra)
+    print(json.dumps(result, indent=2))

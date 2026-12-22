@@ -1,4 +1,4 @@
-"""pluto-capture against a fake radio, and pluto-narrow against synthetic wideband data."""
+"""pluto-radar-capture against a fake radio, and pluto-narrow against synthetic wideband data."""
 
 import json
 import subprocess
@@ -6,7 +6,8 @@ import sys
 
 import numpy as np
 
-from pluto_channelizer import bistatic, capture, narrow, runcfg, sigmf_io, synth
+from pluto_channelizer import bistatic, narrow, runcfg, sigmf_io, synth
+from pluto_channelizer import radar_capture as capture
 
 
 class FakeSDR:
